@@ -2665,7 +2665,7 @@ end
             }
         }
     }
-    rename_colliding_struct_bases(&mut app);
+    rename_colliding_struct_bases(&mut app, initializer_defined.iter().map(|lc| lc.name.0.as_str().to_string()));
 
     let mut model_files = Vec::new();
     for root in &roots {
@@ -11840,7 +11840,7 @@ fn nested_under(
 /// Struct.new(:tag)` beside `class Pair < Struct.new(:value)`, in this opening of the owner or another), the two
 /// would be one class and the later `initialize` would replace the earlier. Ruby's base is anonymous, so it takes
 /// the first of `XStruct2`, `XStruct3`, … that nothing names, and the classes that inherit it follow (#2562).
-fn rename_colliding_struct_bases(app: &mut App) {
+fn rename_colliding_struct_bases(app: &mut App, initializer_defined: impl Iterator<Item = String>) {
     use crate::dialect::{LibraryClass, LibraryClassOrigin};
     let owner_of = |lc: &LibraryClass| match &lc.origin {
         Some(LibraryClassOrigin::StructSuperclass { owner, .. }) => Some(owner.clone()),
@@ -11855,6 +11855,27 @@ fn rename_colliding_struct_bases(app: &mut App) {
     }
     taken.extend(app.models.iter().map(|m| m.name.0.as_str().to_string()));
     taken.extend(app.controllers.iter().map(|c| c.name.0.as_str().to_string()));
+    // A model's or a controller's own constants (`PairStruct2 = 5` in its body), and the classes an initializer
+    // defines, which are kept or dropped later (`keep_initializer_defined`) and would give way to a base of their name.
+    let own_constant = |owner: &ClassId, expr: &crate::expr::Expr| match &*expr.node {
+        crate::expr::ExprNode::Assign { target: crate::expr::LValue::Const { path }, .. } if path.len() == 1 => {
+            Some(format!("{}::{}", owner.0.as_str(), path[0].as_str()))
+        }
+        _ => None,
+    };
+    for model in &app.models {
+        taken.extend(model.body.iter().filter_map(|item| match item {
+            crate::dialect::ModelBodyItem::Unknown { expr, .. } => own_constant(&model.name, expr),
+            _ => None,
+        }));
+    }
+    for controller in &app.controllers {
+        taken.extend(controller.body.iter().filter_map(|item| match item {
+            crate::dialect::ControllerBodyItem::Unknown { expr, .. } => own_constant(&controller.name, expr),
+            _ => None,
+        }));
+    }
+    taken.extend(initializer_defined);
     let mut renames: Vec<(Symbol, String, String)> = Vec::new();
     for lc in &app.library_classes {
         let Some(owner) = owner_of(lc) else { continue };
