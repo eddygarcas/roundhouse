@@ -191,3 +191,33 @@ fn a_subclass_of_a_struct_subclass_reads_through_the_renamed_base() {
     let sprocket = "class Sprocket\n  PairStruct = Struct.new(:tag)\n\n  class Pair < Struct.new(:value)\n    def double = value * 2\n  end\n\n  class Quad < Pair\n    def quad = double * 2\n  end\n\n  def self.probe = [Quad.new(3).value, Quad.new(3).quad, PairStruct.new(:t).tag]\nend\n";
     probe_runs(&[("app/models/sprocket.rb", sprocket)], "Sprocket", "[3, 12, :t]");
 }
+
+/// A class an initializer defines under the name the base would move to
+/// (`PairStruct2`, beside an ordinary `PairStruct` in `lib/`): the base takes
+/// another name, and the initializer's class stays, `"init"` (#2562).
+#[test]
+fn a_renamed_struct_base_leaves_an_initializers_class_of_the_next_name() {
+    let pair = "class Pair < Struct.new(:value)\n  def double = value * 2\nend\n";
+    let lib = "class PairStruct\n  def self.tag = \"lib\"\nend\n";
+    let initializer = "class PairStruct2\n  def self.tag = \"init\"\nend\n";
+    let prober = "class Prober\n  def self.probe = [Pair.new(3).double, PairStruct.tag, PairStruct2.tag]\nend\n";
+    probe_runs(
+        &[("app/models/pair.rb", pair), ("lib/pair_struct.rb", lib), ("config/initializers/pair_struct2.rb", initializer), ("app/models/prober.rb", prober)],
+        "Prober",
+        "[6, \"lib\", \"init\"]",
+    );
+}
+
+/// A model's own `PairStruct2 = 5`, beside `PairStruct = Struct.new(:tag)`:
+/// the base takes neither name, so the constant keeps its value (#2562).
+#[test]
+fn a_renamed_struct_base_leaves_a_models_constant_of_the_next_name() {
+    emit_and_run::real_blog()
+        .edit(
+            "app/models/article.rb",
+            "  validates :title, presence: true",
+            "  PairStruct = Struct.new(:tag)\n  PairStruct2 = 5\n\n  class Pair < Struct.new(:value)\n    def double = value * 2\n  end\n\n  def self.probe = [Pair.new(3).double, PairStruct.new(:t).tag, PairStruct2]\n\n  validates :title, presence: true",
+        )
+        .run_ruby("got = Article.probe.inspect\nraise \"got #{got}, want [6, :t, 5]\" unless got == \"[6, :t, 5]\"\nputs \"probe passed\"\n")
+        .assert_passes();
+}
