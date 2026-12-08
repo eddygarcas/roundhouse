@@ -1442,6 +1442,22 @@ fn a_loop_strings_included_named_def_is_not_a_hook() {
     assert!(!splices_class_label(&[("class_included_name_loop_host", source)], "  include ClassIncludedNameLoopHost\n", BuildTarget::Ruby));
 }
 
+const DEFAULT_CONST: (&str, &str) = ("default_const", "module DefaultConst\n  extend ActiveSupport::Concern\n\n  VALUE = \"concern\"\n\n  def value(arg = VALUE)\n    arg\n  end\n\n  def keyword_value(arg: VALUE)\n    arg\n  end\nend\n");
+
+/// A concern method's default names the concern's constant: Ruby evaluates
+/// it in the method's lexical scope, so the includer's own `VALUE` doesn't
+/// answer, and `value` is `"concern"` (#2614).
+#[test]
+fn a_spliced_methods_default_reads_the_concerns_constant() {
+    single_case(&[DEFAULT_CONST], "  VALUE = \"controller\"\n\n  include DefaultConst\n", "value", "concern");
+}
+
+/// The same for a keyword's default (#2614).
+#[test]
+fn a_spliced_methods_keyword_default_reads_the_concerns_constant() {
+    single_case(&[DEFAULT_CONST], "  VALUE = \"controller\"\n\n  include DefaultConst\n", "keyword_value", "concern");
+}
+
 /// A concern's `included do` that aliases the concern's own method: the hook
 /// runs `alias_method` on the includer, which has `value` from the concern
 /// already, so `label` is `"real"` (#2349).
