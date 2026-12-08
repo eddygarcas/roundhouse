@@ -6943,9 +6943,20 @@ fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::Co
                     &renamed
                 };
                 let mut body = method.body.clone();
-                if let Some(consts) = module_constants.get(module) {
-                    qualify_lexical_consts(&mut body, module, consts);
-                }
+                let defaults_qualified;
+                let method: &crate::dialect::MethodDef = match module_constants.get(module) {
+                    Some(consts) => {
+                        qualify_lexical_consts(&mut body, module, consts);
+                        // A parameter's default is evaluated in the method's lexical scope too, the module's (#2614).
+                        let mut copy = method.clone();
+                        for default in copy.params.iter_mut().filter_map(|p| p.default.as_mut()) {
+                            qualify_lexical_consts(default, module, consts);
+                        }
+                        defaults_qualified = copy;
+                        &defaults_qualified
+                    }
+                    None => method,
+                };
                 // `Action` keeps `*rest` in its own slot, between the
                 // optionals and the keywords; a required positional
                 // AFTER it has no slot, and the loop below would move it
