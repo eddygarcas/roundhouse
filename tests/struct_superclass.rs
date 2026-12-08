@@ -208,16 +208,16 @@ fn a_renamed_struct_base_leaves_an_initializers_class_of_the_next_name() {
     );
 }
 
-/// A model's own `PairStruct2 = 5`, beside `PairStruct = Struct.new(:tag)`:
-/// the base takes neither name, so the constant keeps its value (#2562).
+/// A model's own `PairStruct2 = 5`, beside a nested `class PairStruct`: the
+/// base takes neither name, so the constant keeps its value (#2562).
 #[test]
 fn a_renamed_struct_base_leaves_a_models_constant_of_the_next_name() {
     emit_and_run::real_blog()
         .edit(
             "app/models/article.rb",
             "  validates :title, presence: true",
-            "  PairStruct = Struct.new(:tag)\n  PairStruct2 = 5\n\n  class Pair < Struct.new(:value)\n    def double = value * 2\n  end\n\n  def self.probe = [Pair.new(3).double, PairStruct.new(:t).tag, PairStruct2]\n\n  validates :title, presence: true",
+            "  class PairStruct\n    def self.tag\n      \"nested\"\n    end\n  end\n\n  PairStruct2 = 5\n\n  class Pair < Struct.new(:value)\n    def double\n      value * 2\n    end\n  end\n\n  def self.probe\n    [Pair.new(3).double, PairStruct.tag, PairStruct2]\n  end\n\n  validates :title, presence: true",
         )
-        .run_ruby("got = Article.probe.inspect\nraise \"got #{got}, want [6, :t, 5]\" unless got == \"[6, :t, 5]\"\nputs \"probe passed\"\n")
+        .run_ruby("got = Article.probe.inspect\nraise \"got #{got}, want [6, \\\"nested\\\", 5]\" unless got == \"[6, \\\"nested\\\", 5]\"\nputs \"probe passed\"\n")
         .assert_passes();
 }
