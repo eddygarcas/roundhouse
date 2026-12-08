@@ -1458,6 +1458,21 @@ fn a_spliced_methods_keyword_default_reads_the_concerns_constant() {
     single_case(&[DEFAULT_CONST], "  VALUE = \"controller\"\n\n  include DefaultConst\n", "keyword_value", "concern");
 }
 
+/// The same concern included into a model whose own `VALUE` is `"model"`:
+/// Ruby 4.0.7 gives `"concern"` for both defaults (#2614).
+#[test]
+fn a_models_concern_methods_defaults_read_the_concerns_constant() {
+    emit_and_run::real_blog()
+        .write("app/models/concerns/default_model_const.rb", "module DefaultModelConst\n  extend ActiveSupport::Concern\n\n  VALUE = \"concern\"\n\n  def value(arg = VALUE)\n    arg\n  end\n\n  def keyword_value(arg: VALUE)\n    arg\n  end\nend\n")
+        .edit("app/models/article.rb", "  validates :title, presence: true", "  VALUE = \"model\"\n\n  include DefaultModelConst\n\n  validates :title, presence: true")
+        .run_ruby(r#"
+got = [Article.new.value, Article.new.keyword_value]
+raise "got #{got.inspect}, want [\"concern\", \"concern\"]" unless got == ["concern", "concern"]
+puts "model defaults passed"
+"#)
+        .assert_passes();
+}
+
 /// A concern's `included do` that aliases the concern's own method: the hook
 /// runs `alias_method` on the includer, which has `value` from the concern
 /// already, so `label` is `"real"` (#2349).
