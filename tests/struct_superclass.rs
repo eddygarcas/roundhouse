@@ -183,3 +183,11 @@ fn a_struct_constants_base_named_as_a_sibling_in_another_opening_takes_another_n
     let reopening = "class Holder\n  PairStruct = Struct.new(:tag)\nend\n";
     probe_runs(&[("app/models/holder.rb", holder), ("lib/holder_pairs.rb", reopening)], "Holder", "[6, :t]");
 }
+
+/// A class below the struct subclass reads the member through the renamed
+/// base: `Quad < Pair < <renamed base>` (#2562).
+#[test]
+fn a_subclass_of_a_struct_subclass_reads_through_the_renamed_base() {
+    let sprocket = "class Sprocket\n  PairStruct = Struct.new(:tag)\n\n  class Pair < Struct.new(:value)\n    def double = value * 2\n  end\n\n  class Quad < Pair\n    def quad = double * 2\n  end\n\n  def self.probe = [Quad.new(3).value, Quad.new(3).quad, PairStruct.new(:t).tag]\nend\n";
+    probe_runs(&[("app/models/sprocket.rb", sprocket)], "Sprocket", "[3, 12, :t]");
+}
