@@ -130,3 +130,56 @@ fn keyword_construction_of_a_positional_struct_reports() {
     let keyword: Vec<_> = errors.iter().filter(|m| m.contains("Struct keyword construction")).collect();
     assert_eq!(keyword.len(), 1, "{errors:#?}");
 }
+
+#[path = "support/emit_and_run.rs"]
+mod emit_and_run;
+
+/// `owner`'s `probe`, from the files `files` add to an empty app, run on the
+/// Ruby target against Ruby 4.0.7's answer `want` (its `inspect`).
+fn probe_runs(files: &[(&str, &str)], owner: &str, want: &str) {
+    let mut app = emit_and_run::empty_app();
+    for (path, source) in files {
+        app = app.write(path, source);
+    }
+    let script = format!(
+        "got = {owner}.probe.inspect\nraise \"got #{{got}}, want {want_escaped}\" unless got == {want:?}\nputs \"probe passed\"\n",
+        want_escaped = want.replace('"', "\\\""),
+    );
+    let run = app.run_ruby(&script);
+    run.assert_passes();
+    assert!(run.stdout.contains("probe passed"), "{}", run.stdout);
+}
+
+/// The base of `class Pair < Struct.new(:value)` would be `Gizmo::PairStruct`,
+/// the name of the sibling `PairStruct = Struct.new(:tag)`: the two were one
+/// class, and the later `initialize` took the base's member (#2562).
+#[test]
+fn a_struct_base_named_as_a_sibling_struct_takes_another_name() {
+    let gizmo = "class Gizmo\n  PairStruct = Struct.new(:tag)\n\n  class Pair < Struct.new(:value)\n    def double = value * 2\n  end\n\n  def self.probe = [Pair.new(3).double, PairStruct.new(:t).tag]\nend\n";
+    probe_runs(&[("app/models/gizmo.rb", gizmo)], "Gizmo", "[6, :t]");
+}
+
+/// The same with the sibling in another opening of the owner, in another file (#2562).
+#[test]
+fn a_struct_base_named_as_a_sibling_in_another_opening_takes_another_name() {
+    let widget = "class Widget\n  class Pair < Struct.new(:value)\n    def double = value * 2\n  end\n\n  def self.probe = [Pair.new(3).double, PairStruct.new(:t).tag]\nend\n";
+    let reopening = "class Widget\n  PairStruct = Struct.new(:tag)\nend\n";
+    probe_runs(&[("app/models/widget.rb", widget), ("lib/widget_pairs.rb", reopening)], "Widget", "[6, :t]");
+}
+
+/// A sibling constant that is not a class keeps its value (#2562).
+#[test]
+fn a_struct_base_named_as_a_sibling_constant_takes_another_name() {
+    let gadget = "class Gadget\n  PairStruct = 5\n\n  class Pair < Struct.new(:value)\n    def double = value * 2\n  end\n\n  def self.probe = [Pair.new(3).double, PairStruct]\nend\n";
+    probe_runs(&[("app/models/gadget.rb", gadget)], "Gadget", "[6, 5]");
+}
+
+/// `Pair = Struct.new(:value) do def initialize … super … end end` sits on a
+/// base named as a `class X < Struct.new` superclass's: the same rename, for a
+/// sibling in another opening of the owner (#2562).
+#[test]
+fn a_struct_constants_base_named_as_a_sibling_in_another_opening_takes_another_name() {
+    let holder = "class Holder\n  Pair = Struct.new(:value) do\n    def initialize(value)\n      super(value * 2)\n    end\n  end\n\n  def self.probe = [Pair.new(3).value, PairStruct.new(:t).tag]\nend\n";
+    let reopening = "class Holder\n  PairStruct = Struct.new(:tag)\nend\n";
+    probe_runs(&[("app/models/holder.rb", holder), ("lib/holder_pairs.rb", reopening)], "Holder", "[6, :t]");
+}
