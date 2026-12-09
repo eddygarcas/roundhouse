@@ -223,16 +223,17 @@ fn a_renamed_struct_base_leaves_a_models_constant_of_the_next_name() {
 }
 
 /// The files a sibling-class probe shares: a top-level `Pair < Struct.new(:value)`,
-/// a `PairStruct` in `lib/`, and a prober reading `PairStruct2` as an error class.
-fn sibling_error_class_probe(file: &str, anchor: &str) {
+/// a `PairStruct` in `lib/`, and a prober reading `PairStruct2` as an error class
+/// once `owner`, whose file declares it, is loaded.
+fn sibling_error_class_probe(file: &str, owner: &str, anchor: &str, replacement: &str) {
     emit_and_run::real_blog()
         .write("app/models/pair.rb", "class Pair < Struct.new(:value)\n  def double = value * 2\nend\n")
         .write("lib/pair_struct.rb", "class PairStruct\n  def self.tag = \"lib\"\nend\n")
         .write(
             "app/models/prober.rb",
-            "class Prober\n  def self.probe = [Pair.new(3).double, PairStruct.tag, PairStruct2.new(\"boom\").message, PairStruct2.superclass.name]\nend\n",
+            &format!("class Prober\n  def self.probe\n    {owner}\n    [Pair.new(3).double, PairStruct.tag, PairStruct2.new(\"boom\").message, PairStruct2.superclass.name]\n  end\nend\n"),
         )
-        .edit(file, anchor, &format!("class PairStruct2 < StandardError; end\n\n{anchor}"))
+        .edit(file, anchor, replacement)
         .run_ruby("got = Prober.probe.inspect\nwant = [6, \"lib\", \"boom\", \"StandardError\"].inspect\nraise \"got #{got}, want #{want}\" unless got == want\nputs \"probe passed\"\n")
         .assert_passes();
 }
@@ -241,11 +242,13 @@ fn sibling_error_class_probe(file: &str, anchor: &str) {
 /// StandardError; end`) keeps its name: the base takes another (#2562).
 #[test]
 fn a_renamed_struct_base_leaves_a_controllers_sibling_class_of_the_next_name() {
-    sibling_error_class_probe("app/controllers/articles_controller.rb", "class ArticlesController < ApplicationController");
+    let anchor = "class ArticlesController < ApplicationController";
+    sibling_error_class_probe("app/controllers/articles_controller.rb", "ArticlesController", anchor, &format!("class PairStruct2 < StandardError; end\n\n{anchor}"));
 }
 
-/// The same with the error class declared beside a model (#2562).
+/// The same with the error class declared after a model, in its file (#2562).
 #[test]
 fn a_renamed_struct_base_leaves_a_models_sibling_class_of_the_next_name() {
-    sibling_error_class_probe("app/models/article.rb", "class Article < ApplicationRecord");
+    let anchor = "  validates :body, presence: true, length: { minimum: 10 }\nend\n";
+    sibling_error_class_probe("app/models/article.rb", "Article", anchor, &format!("{anchor}\nclass PairStruct2 < StandardError; end\n"));
 }
