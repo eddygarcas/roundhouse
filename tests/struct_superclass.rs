@@ -221,3 +221,31 @@ fn a_renamed_struct_base_leaves_a_models_constant_of_the_next_name() {
         .run_ruby("got = Article.probe.inspect\nraise \"got #{got}, want [6, \\\"nested\\\", 5]\" unless got == \"[6, \\\"nested\\\", 5]\"\nputs \"probe passed\"\n")
         .assert_passes();
 }
+
+/// The files a sibling-class probe shares: a top-level `Pair < Struct.new(:value)`,
+/// a `PairStruct` in `lib/`, and a prober reading `PairStruct2` as an error class.
+fn sibling_error_class_probe(file: &str, anchor: &str) {
+    emit_and_run::real_blog()
+        .write("app/models/pair.rb", "class Pair < Struct.new(:value)\n  def double = value * 2\nend\n")
+        .write("lib/pair_struct.rb", "class PairStruct\n  def self.tag = \"lib\"\nend\n")
+        .write(
+            "app/models/prober.rb",
+            "class Prober\n  def self.probe = [Pair.new(3).double, PairStruct.tag, PairStruct2.new(\"boom\").message, PairStruct2.superclass.name]\nend\n",
+        )
+        .edit(file, anchor, &format!("class PairStruct2 < StandardError; end\n\n{anchor}"))
+        .run_ruby("got = Prober.probe.inspect\nwant = [6, \"lib\", \"boom\", \"StandardError\"].inspect\nraise \"got #{got}, want #{want}\" unless got == want\nputs \"probe passed\"\n")
+        .assert_passes();
+}
+
+/// An error class declared beside a controller (`class PairStruct2 <
+/// StandardError; end`) keeps its name: the base takes another (#2562).
+#[test]
+fn a_renamed_struct_base_leaves_a_controllers_sibling_class_of_the_next_name() {
+    sibling_error_class_probe("app/controllers/articles_controller.rb", "class ArticlesController < ApplicationController");
+}
+
+/// The same with the error class declared beside a model (#2562).
+#[test]
+fn a_renamed_struct_base_leaves_a_models_sibling_class_of_the_next_name() {
+    sibling_error_class_probe("app/models/article.rb", "class Article < ApplicationRecord");
+}
