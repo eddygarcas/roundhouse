@@ -11870,6 +11870,8 @@ fn rename_colliding_struct_bases(app: &mut App, initializer_defined: impl Iterat
         }));
     }
     for controller in &app.controllers {
+        // The empty top-level classes its file declares beside it (`class PairStruct2 < StandardError; end`).
+        taken.extend(controller.sibling_classes.iter().map(|sibling| sibling.name.as_str().to_string()));
         taken.extend(controller.body.iter().filter_map(|item| match item {
             crate::dialect::ControllerBodyItem::Unknown { expr, .. } => own_constant(&controller.name, expr),
             _ => None,
