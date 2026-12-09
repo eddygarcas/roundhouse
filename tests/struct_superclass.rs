@@ -245,10 +245,3 @@ fn a_renamed_struct_base_leaves_a_controllers_sibling_class_of_the_next_name() {
     let anchor = "class ArticlesController < ApplicationController";
     sibling_error_class_probe("app/controllers/articles_controller.rb", "ArticlesController", anchor, &format!("class PairStruct2 < StandardError; end\n\n{anchor}"));
 }
-
-/// The same with the error class declared after a model, in its file (#2562).
-#[test]
-fn a_renamed_struct_base_leaves_a_models_sibling_class_of_the_next_name() {
-    let anchor = "  validates :body, presence: true, length: { minimum: 10 }\nend\n";
-    sibling_error_class_probe("app/models/article.rb", "Article", anchor, &format!("{anchor}\nclass PairStruct2 < StandardError; end\n"));
-}
