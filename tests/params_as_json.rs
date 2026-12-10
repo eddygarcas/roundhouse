@@ -43,3 +43,31 @@ fn the_calls_read_the_value_map() {
         assert!(!controller.contains(".to_json"), "{target:?}:\n{controller}");
     }
 }
+
+/// A helper that returns one of two different permit lists has no one
+/// params class: its `as_json` is not rewritten as either class's.
+#[test]
+fn a_helper_branching_between_two_lists_is_not_read_as_either() {
+    let controller = r#"class ProbesController < ApplicationController
+  def flat
+    render json: new_attrs.as_json
+  end
+
+  private
+
+  def new_attrs
+    if params[:wide]
+      params.require(:probe).permit(:name, :kind)
+    else
+      params.require(:probe).permit(:name)
+    end
+  end
+end
+"#;
+    let app = emit_and_run::real_blog()
+        .edit("config/routes.rb", "  root \"articles#index\"\n", "  root \"articles#index\"\n  post \"probes/flat\", to: \"probes#flat\"\n")
+        .write("app/controllers/probes_controller.rb", controller);
+    let (emitted, _) = app.emit(BuildTarget::Ruby);
+    let out = std::fs::read_to_string(emitted.join("app/controllers/probes_controller.rb")).expect("emitted controller");
+    assert!(!out.contains("self.new_attrs.to_h"), "{out}");
+}

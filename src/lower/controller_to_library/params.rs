@@ -1394,6 +1394,12 @@ pub fn model_assign_name(spec: &ParamsSpec) -> Symbol {
 /// walk: it also reaches a permit in a condition, pattern, rescue list,
 /// loop or lambda, which the helper does not return.
 pub fn first_permit_in(body: &Expr) -> Option<(Symbol, Vec<Symbol>, Vec<String>)> {
+    returned_permits(body)?.into_iter().next()
+}
+
+/// Every permit list `body` can return, or None when one of its
+/// returned values is not a permit.
+fn returned_permits(body: &Expr) -> Option<Vec<(Symbol, Vec<Symbol>, Vec<String>)>> {
     let mut returned = Vec::new();
     for_each_outside_lambdas(body, &mut |e| {
         if let ExprNode::Return { value } = &*e.node {
@@ -1403,7 +1409,7 @@ pub fn first_permit_in(body: &Expr) -> Option<(Symbol, Vec<Symbol>, Vec<String>)
     returned.push(body);
     let mut permits = Vec::new();
     let only_permits = returned.into_iter().all(|value| collect_returned_permits(value, body, &mut Vec::new(), &mut permits));
-    if only_permits { permits.into_iter().next() } else { None }
+    if only_permits { Some(permits) } else { None }
 }
 
 /// Push the permit list of each value `expr` can evaluate to, or answer
@@ -1742,8 +1748,13 @@ where
     I: IntoIterator<Item = &'b crate::dialect::Action>,
 {
     actions.into_iter().filter_map(|a| {
-        let (resource, fields, nested) = first_permit_in(&a.body)?;
-        let spec = specs.find(&resource, &fields, &nested)?;
+        // One list on every path: a helper that branches between two
+        // lists answers either class, so neither is its class.
+        let permits = returned_permits(&a.body)?;
+        let (first, rest) = permits.split_first()?;
+        if rest.iter().any(|other| other != first) { return None; }
+        let (resource, fields, nested) = first;
+        let spec = specs.find(resource, fields, nested)?;
         Some((a.name.clone(), spec.class_id.clone()))
     }).collect()
 }
