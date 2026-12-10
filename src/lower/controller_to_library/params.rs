@@ -682,9 +682,11 @@ pub(crate) fn lower_value_reads(app: &mut crate::app::App) {
     for controller in &mut app.controllers {
         let helpers: Vec<_> = controller.actions().cloned().collect();
         for action in controller.actions_mut() {
-            // Not `as_json` / `to_json` yet: they are demand the
-            // controller lowering reads again off these bodies, and a
-            // `to_h` written here would read as no demand at all.
+            // `as_json` / `to_json` only on a list a lookup already gives
+            // its value map (these specs carry no JSON demand, so that is
+            // what `scalar_lookup` answers here): there the call is no
+            // demand the controller lowering must still read, and the
+            // analyzer must not meet `as_json` on the params class.
             action.body = rewrite_nested_lookups_with(&action.body, &helpers, &specs, false);
         }
     }
@@ -1784,9 +1786,9 @@ fn rewrite_nested_lookups_with(
         // map is that Hash; a record keeps its own `as_json`.
         // `to_json` is the JSON of it, the core_ext `to_json` of a Hash.
         if matches!(method.as_str(), "as_json" | "to_json") && args.is_empty() {
-            if !json { return None; }
             let class = json_receiver_class(recv, &sources, &json_helpers, specs)?;
             let value_map = specs.by_class(&class)?.scalar_lookup();
+            if !json && !value_map { return None; }
             if method.as_str() == "as_json" && !value_map { return None; }
             let (reader, hash_ty) = if value_map {
                 ("to_h", params_hash_ty())
