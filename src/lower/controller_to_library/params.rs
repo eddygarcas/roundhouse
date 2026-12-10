@@ -357,8 +357,20 @@ impl ParamsSpec {
             self.lookup_methods.contains(&Symbol::from(*method)))
     }
 
+    /// `as_json` / `to_json` on this list: Rails answers the permitted
+    /// keys the request provided, which the value map holds (the
+    /// record's `to_h` has every permitted scalar, provided or not, and
+    /// no nested key). A list the value map cannot serve keeps the
+    /// record's `as_json`, so this is no value lookup. Only the ruby
+    /// family (Spinel included) switches: Go cannot emit the value
+    /// map's assignment, so other targets keep the record.
+    fn json_demand(&self) -> bool {
+        self.ruby_values && ["as_json", "to_json"].iter().any(|method|
+            self.lookup_methods.contains(&Symbol::from(*method)))
+    }
+
     pub(crate) fn scalar_lookup(&self) -> bool {
-        self.value_demand() && !self.lookup_blocked && self.file_fields.is_empty() && self.file_array_fields.is_empty()
+        (self.value_demand() || self.json_demand()) && !self.lookup_blocked && self.file_fields.is_empty() && self.file_array_fields.is_empty()
     }
 
     pub(crate) fn value_map(&self) -> bool {
@@ -670,7 +682,10 @@ pub(crate) fn lower_value_reads(app: &mut crate::app::App) {
     for controller in &mut app.controllers {
         let helpers: Vec<_> = controller.actions().cloned().collect();
         for action in controller.actions_mut() {
-            action.body = rewrite_nested_lookups(&action.body, &helpers, &specs);
+            // Not `as_json` / `to_json` yet: they are demand the
+            // controller lowering reads again off these bodies, and a
+            // `to_h` written here would read as no demand at all.
+            action.body = rewrite_nested_lookups_with(&action.body, &helpers, &specs, false);
         }
     }
 }
@@ -774,6 +789,7 @@ fn scan_lookup_demand(controllers: &[Controller], specs: &mut ParamsSpecs) {
         let actions: Vec<_> = controller.actions().cloned().collect();
         let helpers: BTreeMap<Symbol, ClassId> = helper_spec_map(&actions, specs).into_iter()
             .map(|(name, spec)| (name, spec.class_id.clone())).collect();
+        let json_helpers = json_helper_classes(&actions, specs);
         for action in actions {
             let sources = super::params_sources::ParamsSources::new(
                 &action.body, helpers.clone(), specs,
@@ -842,6 +858,12 @@ fn scan_lookup_demand(controllers: &[Controller], specs: &mut ParamsSpecs) {
                 let ExprNode::Send { recv: Some(recv), method, args, block, .. } = &*expr.node else {
                     return;
                 };
+                if matches!(method.as_str(), "as_json" | "to_json") && args.is_empty() && block.is_none() {
+                    if let Some(class) = json_receiver_class(recv, &sources, &json_helpers, specs) {
+                        calls.push((class, method.clone()));
+                    }
+                    return;
+                }
                 let class = sources.class(recv, specs).or_else(|| {
                     match_reverse_merge(expr).or_else(|| match_permit_call_full(expr))
                         .and_then(|(resource, fields, _)| {
@@ -940,6 +962,7 @@ fn scan_create_demand(controllers: &[Controller], specs: &mut ParamsSpecs) {
         // exactly the one that has to be counted.
         let helper_classes: BTreeMap<Symbol, ClassId> =
             helpers.iter().map(|(n, s)| (n.clone(), s.class_id.clone())).collect();
+        let json_helpers = json_helper_classes(&actions, specs_ro);
         for action in &actions {
             let sources = super::params_sources::ParamsSources::new(
                 &action.body, helper_classes.clone(), specs_ro,
@@ -974,9 +997,10 @@ fn scan_create_demand(controllers: &[Controller], specs: &mut ParamsSpecs) {
                     }
                     return;
                 }
-                // `<params-source>.as_json`: Rails' `Parameters#as_json`.
-                if method.as_str() == "as_json" && args.is_empty() {
-                    if let Some(class) = sources.class(recv, specs_ro) {
+                // `<params-source>.as_json`: Rails' `Parameters#as_json`;
+                // `to_json` encodes it.
+                if matches!(method.as_str(), "as_json" | "to_json") && args.is_empty() {
+                    if let Some(class) = json_receiver_class(recv, &sources, &json_helpers, specs_ro) {
                         as_json.push(class);
                     }
                     return;
@@ -1707,7 +1731,47 @@ where
     out
 }
 
+/// Every helper whose returned values are all one permit list, under
+/// any name (`def new_attrs; params.require(:widget).permit(...); end`):
+/// the receivers an `as_json` / `to_json` call resolves through. Every
+/// other params rewrite keeps [`helper_spec_map`]'s `_params` naming.
+fn json_helper_classes<'b, I>(actions: I, specs: &ParamsSpecs) -> BTreeMap<Symbol, ClassId>
+where
+    I: IntoIterator<Item = &'b crate::dialect::Action>,
+{
+    actions.into_iter().filter_map(|a| {
+        let (resource, fields, nested) = first_permit_in(&a.body)?;
+        let spec = specs.find(&resource, &fields, &nested)?;
+        Some((a.name.clone(), spec.class_id.clone()))
+    }).collect()
+}
+
+/// The params class an `as_json` / `to_json` receiver holds: a source
+/// `sources` knows, or a bare call to a helper in `json_helpers`.
+fn json_receiver_class(
+    recv: &Expr,
+    sources: &super::params_sources::ParamsSources,
+    json_helpers: &BTreeMap<Symbol, ClassId>,
+    specs: &ParamsSpecs,
+) -> Option<ClassId> {
+    sources.class(recv, specs).or_else(|| match &*recv.node {
+        ExprNode::Send { recv: None, method, args, block: None, .. } if args.is_empty() =>
+            json_helpers.get(method).cloned(),
+        _ => None,
+    })
+}
+
 pub(super) fn rewrite_nested_lookups(body: &Expr, helpers: &[crate::dialect::Action], specs: &ParamsSpecs) -> Expr {
+    rewrite_nested_lookups_with(body, helpers, specs, true)
+}
+
+fn rewrite_nested_lookups_with(
+    body: &Expr,
+    helpers: &[crate::dialect::Action],
+    specs: &ParamsSpecs,
+    json: bool,
+) -> Expr {
+    let json_helpers = json_helper_classes(helpers, specs);
     let helpers = helper_spec_map(helpers, specs).into_iter()
         .map(|(name, spec)| (name, spec.class_id.clone())).collect();
     let sources = super::params_sources::ParamsSources::new(body, helpers, specs);
@@ -1715,13 +1779,32 @@ pub(super) fn rewrite_nested_lookups(body: &Expr, helpers: &[crate::dialect::Act
         let ExprNode::Send { recv: Some(recv), method, args, block: None, .. } = &*expr.node else {
             return None;
         };
-        if method.as_str() == "as_json" && args.is_empty() {
-            let class = sources.class(recv, specs)?;
-            if !specs.by_class(&class)?.scalar_lookup() { return None; }
-            return Some(with_ty(Expr::new(expr.span, ExprNode::Send {
-                recv: Some(recv.clone()), method: Symbol::from("to_h"),
+        // Rails' `Parameters#as_json`: the provided permitted keys,
+        // String-keyed, nested permits as Hashes and Arrays. The value
+        // map is that Hash; a record keeps its own `as_json`.
+        // `to_json` is the JSON of it, the core_ext `to_json` of a Hash.
+        if matches!(method.as_str(), "as_json" | "to_json") && args.is_empty() {
+            if !json { return None; }
+            let class = json_receiver_class(recv, &sources, &json_helpers, specs)?;
+            let value_map = specs.by_class(&class)?.scalar_lookup();
+            if method.as_str() == "as_json" && !value_map { return None; }
+            let (reader, hash_ty) = if value_map {
+                ("to_h", params_hash_ty())
+            } else {
+                ("as_json", Ty::Hash { key: Ty::Str.into(), value: Ty::Str.into() })
+            };
+            let hash = with_ty(Expr::new(expr.span, ExprNode::Send {
+                recv: Some(recv.clone()), method: Symbol::from(reader),
                 args: vec![], block: None, parenthesized: true,
-            }), params_hash_ty()));
+            }), hash_ty);
+            if method.as_str() == "as_json" { return Some(hash); }
+            // The app-level `to_json` lowering has run by now: encode here.
+            let mut encoded = with_ty(Expr::new(expr.span, ExprNode::Send {
+                recv: Some(hash), method: Symbol::from("to_json"),
+                args: vec![], block: None, parenthesized: false,
+            }), Ty::Str);
+            crate::lower::to_json::rewrite_node_now(&mut encoded);
+            return Some(encoded);
         }
         if method.as_str() != "[]" || args.len() != 1 || !sources.nested(recv, specs) {
             return None;
