@@ -116,3 +116,37 @@ fn an_inherited_helper_answers_the_provided_keys_on_ruby() {
         .run_test("test/controllers/probe_children_controller_test.rb")
         .assert_passes();
 }
+
+/// A local bound to a params helper's value (`attrs = new_attrs`): its
+/// `as_json` answers the provided permitted keys too.
+#[test]
+fn a_local_bound_to_a_helpers_value_answers_the_provided_keys_on_ruby() {
+    let controller = r#"class ProbesController < ApplicationController
+  def bound
+    attrs = new_attrs
+    render json: attrs.as_json
+  end
+
+  private
+
+  def new_attrs
+    params.require(:probe).permit(:name, :kind)
+  end
+end
+"#;
+    let test = r#"require "test_helper"
+
+class ProbesControllerTest < ActionDispatch::IntegrationTest
+  test "a local bound to a helper's value" do
+    post probes_bound_url, params: { probe: { kind: "b", admin: "1" } }
+    assert_equal({ "kind" => "b" }, JSON.parse(response.body))
+  end
+end
+"#;
+    emit_and_run::real_blog()
+        .edit("config/routes.rb", "  root \"articles#index\"\n", "  root \"articles#index\"\n  post \"probes/bound\", to: \"probes#bound\"\n")
+        .write("app/controllers/probes_controller.rb", controller)
+        .write("test/controllers/probes_controller_test.rb", test)
+        .run_test("test/controllers/probes_controller_test.rb")
+        .assert_passes();
+}

@@ -796,6 +796,9 @@ fn scan_lookup_demand(controllers: &[Controller], specs: &mut ParamsSpecs) {
             let sources = super::params_sources::ParamsSources::new(
                 &action.body, helpers.clone(), specs,
             );
+            let json_sources = super::params_sources::ParamsSources::new(
+                &action.body, json_helpers.clone(), specs,
+            );
             walk_all(&action.body, &mut |expr| {
                 if let Some((recv, key, value)) = params_write(expr) {
                     let class = sources.class(recv, specs);
@@ -861,7 +864,7 @@ fn scan_lookup_demand(controllers: &[Controller], specs: &mut ParamsSpecs) {
                     return;
                 };
                 if matches!(method.as_str(), "as_json" | "to_json") && args.is_empty() && block.is_none() {
-                    if let Some(class) = json_receiver_class(recv, &sources, &json_helpers, specs) {
+                    if let Some(class) = json_receiver_class(recv, &json_sources, specs) {
                         calls.push((class, method.clone()));
                     }
                     return;
@@ -969,6 +972,9 @@ fn scan_create_demand(controllers: &[Controller], specs: &mut ParamsSpecs) {
             let sources = super::params_sources::ParamsSources::new(
                 &action.body, helper_classes.clone(), specs_ro,
             );
+            let json_sources = super::params_sources::ParamsSources::new(
+                &action.body, json_helpers.clone(), specs_ro,
+            );
             walk_all(&action.body, &mut |e| {
                 if let ExprNode::Assign { .. } = &*e.node {
                     if let Some((_, value)) = attributes_assignment(e) {
@@ -1002,7 +1008,7 @@ fn scan_create_demand(controllers: &[Controller], specs: &mut ParamsSpecs) {
                 // `<params-source>.as_json`: Rails' `Parameters#as_json`;
                 // `to_json` encodes it.
                 if matches!(method.as_str(), "as_json" | "to_json") && args.is_empty() {
-                    if let Some(class) = json_receiver_class(recv, &sources, &json_helpers, specs_ro) {
+                    if let Some(class) = json_receiver_class(recv, &json_sources, specs_ro) {
                         as_json.push(class);
                     }
                     return;
@@ -1774,19 +1780,16 @@ fn json_helpers_of(
     out
 }
 
-/// The params class an `as_json` / `to_json` receiver holds: a source
-/// `sources` knows, or a bare call to a helper in `json_helpers`.
+/// The params class an `as_json` / `to_json` receiver holds, read off
+/// `json_sources`: provenance built over the JSON helper set (see
+/// [`json_helper_classes`]), so a local bound to such a helper's value
+/// counts as well as the bare call.
 fn json_receiver_class(
     recv: &Expr,
-    sources: &super::params_sources::ParamsSources,
-    json_helpers: &BTreeMap<Symbol, ClassId>,
+    json_sources: &super::params_sources::ParamsSources,
     specs: &ParamsSpecs,
 ) -> Option<ClassId> {
-    sources.class(recv, specs).or_else(|| match &*recv.node {
-        ExprNode::Send { recv: None, method, args, block: None, .. } if args.is_empty() =>
-            json_helpers.get(method).cloned(),
-        _ => None,
-    })
+    json_sources.class(recv, specs)
 }
 
 pub(super) fn rewrite_nested_lookups(body: &Expr, helpers: &[crate::dialect::Action], specs: &ParamsSpecs) -> Expr {
@@ -1803,6 +1806,7 @@ fn rewrite_nested_lookups_with(
     let helpers = helper_spec_map(helpers, specs).into_iter()
         .map(|(name, spec)| (name, spec.class_id.clone())).collect();
     let sources = super::params_sources::ParamsSources::new(body, helpers, specs);
+    let json_sources = super::params_sources::ParamsSources::new(body, json_helpers, specs);
     map_expr(body, &|expr| {
         let ExprNode::Send { recv: Some(recv), method, args, block: None, .. } = &*expr.node else {
             return None;
@@ -1812,7 +1816,7 @@ fn rewrite_nested_lookups_with(
         // map is that Hash; a record keeps its own `as_json`.
         // `to_json` is the JSON of it, the core_ext `to_json` of a Hash.
         if matches!(method.as_str(), "as_json" | "to_json") && args.is_empty() {
-            let class = json_receiver_class(recv, &sources, &json_helpers, specs)?;
+            let class = json_receiver_class(recv, &json_sources, specs)?;
             let value_map = specs.by_class(&class)?.scalar_lookup();
             if !json && !value_map { return None; }
             if method.as_str() == "as_json" && !value_map { return None; }
