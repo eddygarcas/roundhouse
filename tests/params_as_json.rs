@@ -71,3 +71,48 @@ end
     let out = std::fs::read_to_string(emitted.join("app/controllers/probes_controller.rb")).expect("emitted controller");
     assert!(!out.contains("self.new_attrs.to_h"), "{out}");
 }
+
+/// A `<x>_params` helper the controller inherits: its `to_json` answers
+/// the provided permitted keys (the demand scan and the call-site
+/// rewrite read the same helper set).
+const INHERITED_CONTROLLERS: &[(&str, &str)] = &[
+    ("app/controllers/probe_base_controller.rb", r#"class ProbeBaseController < ApplicationController
+  private
+
+  def probe_params
+    params.require(:probe).permit(:name, :kind)
+  end
+end
+"#),
+    ("app/controllers/probe_children_controller.rb", r#"class ProbeChildrenController < ProbeBaseController
+  def inherited
+    render plain: probe_params.to_json
+  end
+end
+"#),
+];
+
+const INHERITED_TEST: &str = r#"require "test_helper"
+
+class ProbeChildrenControllerTest < ActionDispatch::IntegrationTest
+  test "an inherited helper's to_json" do
+    post probe_children_inherited_url, params: { probe: { name: "a", admin: "1" } }
+    assert_equal({ "name" => "a" }, JSON.parse(response.body))
+  end
+end
+"#;
+
+#[test]
+fn an_inherited_helper_answers_the_provided_keys_on_ruby() {
+    let mut app = emit_and_run::real_blog().edit(
+        "config/routes.rb",
+        "  root \"articles#index\"\n",
+        "  root \"articles#index\"\n  post \"probe_children/inherited\", to: \"probe_children#inherited\"\n",
+    );
+    for (path, source) in INHERITED_CONTROLLERS {
+        app = app.write(path, source);
+    }
+    app.write("test/controllers/probe_children_controller_test.rb", INHERITED_TEST)
+        .run_test("test/controllers/probe_children_controller_test.rb")
+        .assert_passes();
+}

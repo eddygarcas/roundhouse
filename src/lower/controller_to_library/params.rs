@@ -791,7 +791,7 @@ fn scan_lookup_demand(controllers: &[Controller], specs: &mut ParamsSpecs) {
         let actions: Vec<_> = controller.actions().cloned().collect();
         let helpers: BTreeMap<Symbol, ClassId> = helper_spec_map(&actions, specs).into_iter()
             .map(|(name, spec)| (name, spec.class_id.clone())).collect();
-        let json_helpers = json_helper_classes(&actions, specs);
+        let json_helpers = json_helpers_of(controller, controllers, &actions, specs);
         for action in actions {
             let sources = super::params_sources::ParamsSources::new(
                 &action.body, helpers.clone(), specs,
@@ -964,7 +964,7 @@ fn scan_create_demand(controllers: &[Controller], specs: &mut ParamsSpecs) {
         // exactly the one that has to be counted.
         let helper_classes: BTreeMap<Symbol, ClassId> =
             helpers.iter().map(|(n, s)| (n.clone(), s.class_id.clone())).collect();
-        let json_helpers = json_helper_classes(&actions, specs_ro);
+        let json_helpers = json_helpers_of(c, controllers, &actions, specs_ro);
         for action in &actions {
             let sources = super::params_sources::ParamsSources::new(
                 &action.body, helper_classes.clone(), specs_ro,
@@ -1757,6 +1757,21 @@ where
         let spec = specs.find(resource, fields, nested)?;
         Some((a.name.clone(), spec.class_id.clone()))
     }).collect()
+}
+
+/// [`json_helper_classes`] over the helpers `controller`'s call sites are
+/// rewritten with: its own, and the `<x>_params` helpers it inherits
+/// (an own helper of the same name wins).
+fn json_helpers_of(
+    controller: &Controller,
+    all: &[Controller],
+    actions: &[crate::dialect::Action],
+    specs: &ParamsSpecs,
+) -> BTreeMap<Symbol, ClassId> {
+    let inherited = super::inherited_params_helpers(controller, all);
+    let mut out = json_helper_classes(&inherited, specs);
+    out.extend(json_helper_classes(actions, specs));
+    out
 }
 
 /// The params class an `as_json` / `to_json` receiver holds: a source

@@ -2654,6 +2654,27 @@ fn resolve_formats_only_render(e: &mut Expr, template: &Symbol) {
     *args = vec![template_arg, options];
 }
 
+/// The ancestors' `<x>_params` helpers `controller` reaches and does not
+/// declare a permit list for itself, nearest ancestor first: the
+/// inherited half of the helper set its call sites are rewritten with.
+pub(super) fn inherited_params_helpers(controller: &Controller, all: &[Controller]) -> Vec<Action> {
+    let settled: crate::det::HashSet<Symbol> = controller
+        .actions()
+        .filter(|a| self::params::first_permit_in(&a.body).is_some())
+        .map(|a| a.name.clone())
+        .collect();
+    let mut seen: crate::det::HashSet<Symbol> = crate::det::HashSet::default();
+    let mut out = Vec::new();
+    for c in ancestor_chain(controller, all).iter().rev() {
+        for a in c.actions() {
+            if a.name.as_str().ends_with("_params") && !settled.contains(&a.name) && seen.insert(a.name.clone()) {
+                out.push(a.clone());
+            }
+        }
+    }
+    out
+}
+
 /// The params spec an OVERRIDING `<x>_params` helper should yield —
 /// the one an ancestor's helper of the same name declares.
 ///
