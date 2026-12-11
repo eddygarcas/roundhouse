@@ -1473,6 +1473,25 @@ puts "model defaults passed"
         .assert_passes();
 }
 
+const DEFAULT_ALIAS_CONST: (&str, &str) = (
+    "default_alias_const",
+    "module DefaultAliasConst\n  extend ActiveSupport::Concern\n\n  VALUE = \"concern\"\n\n  def value(arg = VALUE)\n    arg\n  end\n\n  def keyword_value(arg: VALUE)\n    arg\n  end\n\n  included do\n    alias_method :label, :value\n    alias_method :keyword_label, :keyword_value\n  end\nend\n",
+);
+
+/// The copy an included hook's `alias_method` makes of a concern method whose
+/// default names the concern's constant: Ruby reads it in the def's lexical
+/// scope, so `label` is `"concern"`, not the includer's `"controller"` (#2614).
+#[test]
+fn a_hook_alias_copys_default_reads_the_concerns_constant() {
+    single_case(&[DEFAULT_ALIAS_CONST], "  VALUE = \"controller\"\n\n  include DefaultAliasConst\n", "label", "concern");
+}
+
+/// The same for a keyword's default (#2614).
+#[test]
+fn a_hook_alias_copys_keyword_default_reads_the_concerns_constant() {
+    single_case(&[DEFAULT_ALIAS_CONST], "  VALUE = \"controller\"\n\n  include DefaultAliasConst\n", "keyword_label", "concern");
+}
+
 /// A concern's `included do` that aliases the concern's own method: the hook
 /// runs `alias_method` on the includer, which has `value` from the concern
 /// already, so `label` is `"real"` (#2349).

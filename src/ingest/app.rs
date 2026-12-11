@@ -7090,11 +7090,15 @@ fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::Co
                             continue;
                         }
                         let mut body = def.body.clone();
+                        let mut copy = super::library_class::copy_aliased_method(&def, to.as_str());
                         if let Some(consts) = module_constants.get(&owner) {
                             qualify_lexical_consts(&mut body, &owner, consts);
+                            // The copy's parameter defaults too: they are read in the def's lexical scope (#2614).
+                            for default in copy.params.iter_mut().filter_map(|p| p.default.as_mut()) {
+                                qualify_lexical_consts(default, &owner, consts);
+                            }
                         }
                         method_origins.push((to.clone(), owner.clone()));
-                        let mut copy = super::library_class::copy_aliased_method(&def, to.as_str());
                         copy.name_span = crate::span::Span::synthetic();
                         (spliced_action(&copy, body), matches!(def.visibility, crate::dialect::MethodVisibility::Public))
                     }
