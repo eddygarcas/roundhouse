@@ -141,3 +141,76 @@ puts "render_to_string body passed"
     run.assert_passes();
     assert!(run.stdout.contains("render_to_string body passed"));
 }
+
+/// A renderer (`json:`) runs before Rails looks at `body:`, so beside it
+/// the JSON is sent, JSONP and its content type included, and `body:` is
+/// ignored (Rails 8.1.4).
+#[test]
+fn render_json_wins_over_body() {
+    let run = emit_and_run::real_blog()
+        .edit(
+            "config/routes.rb",
+            "  root \"articles#index\"\n",
+            "  root \"articles#index\"\n  get \"/gadgets/json_beside\" => \"gadgets#json_beside\"\n  get \"/gadgets/jsonp_beside\" => \"gadgets#jsonp_beside\"\n",
+        )
+        .write(
+            "app/controllers/gadgets_controller.rb",
+            r##"class GadgetsController < ApplicationController
+  def json_beside
+    render body: "B", json: { a: 1 }
+  end
+
+  def jsonp_beside
+    render body: "B", json: { a: 1 }, callback: "cb", content_type: "application/json"
+  end
+end
+"##,
+        )
+        .run_ruby(
+            r##"
+def get(path)
+  Main.run_rack("REQUEST_METHOD" => "GET", "PATH_INFO" => path, "QUERY_STRING" => "", "HTTP_HOST" => "localhost", "rack.input" => StringIO.new(""))
+end
+[["/gadgets/json_beside", "application/json", "{\"a\":1}"], ["/gadgets/jsonp_beside", "text/javascript", "/**/cb({\"a\":1})"]].each do |path, type, text|
+  status, headers, body = get(path)
+  raise "#{path}: #{status} #{headers["content-type"].inspect} #{body.inspect}" unless status == 200 && headers["content-type"].to_s.start_with?(type) && body.join == text
+end
+puts "render json beside body passed"
+"##,
+        );
+    run.assert_passes();
+    assert!(run.stdout.contains("render json beside body passed"));
+}
+
+/// A `body:` render that would drop an option's evaluation keeps the call
+/// as written instead of answering without it: `render_to_string` with a
+/// `status:` (which Rails applies to the response) and a competing mode
+/// whose value is not a plain read.
+#[test]
+fn render_body_keeps_calls_it_cannot_lower_whole() {
+    let (tree, _) = emit_and_run::real_blog()
+        .edit(
+            "config/routes.rb",
+            "  root \"articles#index\"\n",
+            "  root \"articles#index\"\n  get \"/gadgets/stringified\" => \"gadgets#stringified\"\n  get \"/gadgets/beside\" => \"gadgets#beside\"\n",
+        )
+        .write(
+            "app/controllers/gadgets_controller.rb",
+            r##"class GadgetsController < ApplicationController
+  def stringified
+    text = render_to_string(body: "B", status: (@seen = 201))
+    render plain: "#{text}|#{@seen}"
+  end
+
+  def beside
+    render body: "B", plain: (@seen = 201).to_s
+  end
+end
+"##,
+        )
+        .emit(roundhouse::project::BuildTarget::Ruby);
+    let emitted = std::fs::read_to_string(tree.join("app/controllers/gadgets_controller.rb")).expect("emitted controller");
+    let flat = emitted.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("render_to_string(body: \"B\""), "render_to_string with a status keeps its call:\n{emitted}");
+    assert!(flat.contains("body: \"B\", plain:"), "a body beside a computed plain: keeps its call:\n{emitted}");
+}
