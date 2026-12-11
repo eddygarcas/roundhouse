@@ -23,7 +23,8 @@ module ActionDispatch
   # and a String answers none of that. The bytes tep read are the
   # storage; this is the cursor over them, the subset of Rack's input
   # (`StringIO` under CRuby, whose overlay twin hands back exactly that)
-  # a controller reaches: `rewind`, `read`, `string`, `size`, `eof?`.
+  # a controller reaches: `rewind`, `read` (with or without a length),
+  # `string`, `size`, `eof?`.
   #
   # NOT `StringIO` itself: that is a stdlib class the strict targets do
   # not carry, and one method each is what a request body needs.
@@ -44,15 +45,25 @@ module ActionDispatch
       0
     end
 
-    # From the cursor to the end, as CRuby's `IO#read` with no length; a
-    # second read at the end is "" (not nil — that is the `read(length)`
-    # form's answer, which no caller here spells). The cursor counts
-    # characters, not bytes: only the whole-body read is served, so the
-    # two agree on everything a caller can observe, and `[i, n]` /
-    # `length` are the slicing idioms every target already carries.
-    def read
-      out = @text[@pos, @text.length - @pos].to_s
-      @pos = @text.length
+    # Rack's input (`StringIO`) answers: with no length (or nil), from
+    # the cursor to the end, "" once there; with a positive length, up to
+    # that many BYTES from the cursor, nil once there; with 0, "". A
+    # negative length raises. A gem bounding a body reads
+    # `request.body.read(max_bytes + 1)`, so the cursor counts bytes, not
+    # characters: `read(n)` on a multibyte body stops where `StringIO`
+    # does, inside a character if n says so.
+    def read(length = nil)
+      total = @text.bytesize
+      rest = @pos >= total ? "" : @text.byteslice(@pos, total - @pos).to_s
+      if length.nil?
+        @pos = total
+        return rest
+      end
+      raise ArgumentError, "negative length #{length} given" if length < 0
+      return "" if length == 0
+      return nil if rest.empty?
+      out = rest.byteslice(0, length).to_s
+      @pos += out.bytesize
       out
     end
 
@@ -65,7 +76,7 @@ module ActionDispatch
     end
 
     def eof?
-      @pos >= @text.length
+      @pos >= @text.bytesize
     end
   end
 
