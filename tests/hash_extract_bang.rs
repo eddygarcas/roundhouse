@@ -75,3 +75,32 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+/// The keys keep splat semantics, whatever the arguments look like: a
+/// splat beside listed keys, a splat of nil (no keys) and a splat of a
+/// String (one key). Each call is lowered, so none stays a `Hash#extract!`
+/// that no compiled runtime defines.
+#[test]
+fn splatted_keys_keep_their_splat_semantics() {
+    let source = r#"class SplatExtractProbe
+  def self.mixed(fields)
+    h = { "a" => 1, "b" => 2, "c" => 3 }
+    h.extract!("a", *fields).keys.join(",") + "|" + h.keys.join(",")
+  end
+
+  def self.splatted(fields)
+    h = { "a" => 1, "b" => 2, "c" => 3 }
+    h.extract!(*fields).keys.join(",") + "|" + h.keys.join(",")
+  end
+end
+"#;
+    let run = emit_and_run::real_blog()
+        .write("app/models/splat_extract_probe.rb", source)
+        .run_ruby(
+            "puts SplatExtractProbe.mixed([\"c\"])\nputs SplatExtractProbe.splatted(nil)\nputs SplatExtractProbe.splatted(\"b\")\nputs SplatExtractProbe.splatted([\"c\", \"a\"])\n",
+        );
+    run.assert_passes();
+    assert_eq!(run.stdout, "a,c|b\n|a,b,c\nb|a,c\nc,a|b\n");
+    let emitted = std::fs::read_to_string(run.emitted.join("app/models/splat_extract_probe.rb")).expect("emitted probe");
+    assert!(!emitted.contains(".extract!("), "{emitted}");
+}

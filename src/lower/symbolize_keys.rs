@@ -551,12 +551,11 @@ pub(crate) fn rewrite_node(expr: &mut Expr, untyped_guard: bool) {
         ExprNode::Send { recv: Some(r), method, args, block: None, .. }
             if method.as_str() == "extract!"
                 && !refused
-                && extract_keys(args).is_some()
                 && !rooted_in_params(r)
                 && !matches!(&*r.node, ExprNode::Var { name, .. } if name.as_str() == "json")
                 && (hash_ty_of(r.ty.as_ref()).is_some() || (untyped_guard && is_open(r.ty.as_ref()))) =>
         {
-            let keys = extract_keys(args).expect("checked above");
+            let keys = extract_keys(args);
             let mut call = active_support_call(expr.span, "hash_extract!", r.clone());
             if let ExprNode::Send { args: slot, .. } = &mut *call.node {
                 slot.push(keys);
@@ -575,30 +574,23 @@ pub(crate) fn rewrite_node(expr: &mut Expr, untyped_guard: bool) {
     }
 }
 
-/// The keys an `extract!` call names, as the one Array the helper takes:
-/// `extract!(*fields)` passes `fields`, and listed keys become an Array
-/// literal. Keywords, a block argument or a splat beside other keys keep
-/// the call as written.
-fn extract_keys(args: &[Expr]) -> Option<Expr> {
-    if let [only] = args
-        && let ExprNode::Splat { value } = &*only.node
-    {
-        return Some(value.clone());
-    }
-    if args.iter().any(|a| {
-        matches!(&*a.node, ExprNode::Splat { .. } | ExprNode::KeywordSplat { .. } | ExprNode::Hash { kwargs: true, .. })
-            || a.decisions & crate::expr::ERASED_KEYWORD_SPLAT != 0
-    }) {
-        return None;
-    }
+/// The keys an `extract!` call names, as the one Array the helper takes,
+/// written with the call's own arguments: `extract!("a", *fields)` passes
+/// `["a", *fields]`. The splats stay splats, so a splatted nil names no key
+/// and a splatted String one, as they do in the call.
+fn extract_keys(args: &[Expr]) -> Expr {
     let span = args.first().map_or_else(crate::span::Span::synthetic, |a| a.span);
     let elem = match args.first().and_then(|a| a.ty.clone()) {
-        Some(first) if args.iter().all(|a| a.ty.as_ref() == Some(&first)) => first,
+        Some(first)
+            if args.iter().all(|a| a.ty.as_ref() == Some(&first) && !matches!(&*a.node, ExprNode::Splat { .. })) =>
+        {
+            first
+        }
         _ => Ty::Untyped,
     };
     let mut list = Expr::new(span, ExprNode::Array { elements: args.to_vec(), style: Default::default() });
     list.ty = Some(Ty::Array { elem: std::sync::Arc::new(elem) });
-    Some(list)
+    list
 }
 
 /// A receiver read from the request's params (`params`, `@params`,
