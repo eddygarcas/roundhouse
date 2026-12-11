@@ -51,18 +51,20 @@ module ActionDispatch
     # negative length raises. A gem bounding a body reads
     # `request.body.read(max_bytes + 1)`, so the cursor counts bytes, not
     # characters: `read(n)` on a multibyte body stops where `StringIO`
-    # does, inside a character if n says so.
+    # does, inside a character if n says so. As `StringIO` does, a
+    # bounded read answers binary (`.b`), since its bytes can end inside a
+    # character, and an unbounded one keeps the body's encoding.
     def read(length = nil)
       total = @text.bytesize
-      rest = @pos >= total ? "" : @text.byteslice(@pos, total - @pos).to_s
+      rest = @text.byteslice(@pos, total - @pos).to_s
       if length.nil?
         @pos = total
         return rest
       end
       raise ArgumentError, "negative length #{length} given" if length < 0
-      return "" if length == 0
+      return rest.byteslice(0, 0).to_s.b if length == 0
       return nil if rest.empty?
-      out = rest.byteslice(0, length).to_s
+      out = rest.byteslice(0, length).to_s.b
       @pos += out.bytesize
       out
     end
