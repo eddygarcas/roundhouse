@@ -111,3 +111,33 @@ puts "render body precedence passed"
     run.assert_passes();
     assert!(run.stdout.contains("render body precedence passed"));
 }
+
+/// `render_to_string(body: x)` answers `x` and leaves the response alone.
+#[test]
+fn render_to_string_body_answers_the_body() {
+    let run = emit_and_run::real_blog()
+        .edit(
+            "config/routes.rb",
+            "  root \"articles#index\"\n",
+            "  root \"articles#index\"\n  get \"/gadgets/stringified\" => \"gadgets#stringified\"\n",
+        )
+        .write(
+            "app/controllers/gadgets_controller.rb",
+            r##"class GadgetsController < ApplicationController
+  def stringified
+    text = render_to_string(body: "payload")
+    render plain: "got #{text}", status: 201
+  end
+end
+"##,
+        )
+        .run_ruby(
+            r##"
+status, headers, body = Main.run_rack("REQUEST_METHOD" => "GET", "PATH_INFO" => "/gadgets/stringified", "QUERY_STRING" => "", "HTTP_HOST" => "localhost", "rack.input" => StringIO.new(""))
+raise "#{status} #{headers.inspect} #{body.inspect}" unless status == 201 && body.join == "got payload"
+puts "render_to_string body passed"
+"##,
+        );
+    run.assert_passes();
+    assert!(run.stdout.contains("render_to_string body passed"));
+}

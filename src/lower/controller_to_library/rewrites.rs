@@ -576,6 +576,7 @@ pub(super) fn rewrite_render_to_views(
                             _ => rest.push((k.clone(), v.clone())),
                         }
                     }
+                    let body_wins = body_option.is_some();
                     if let Some(v) = body_option {
                         body = Some((v, Some("text/plain")));
                         name = None;
@@ -657,6 +658,11 @@ pub(super) fn rewrite_render_to_views(
                             ));
                         }
                         let Some((body_expr, tagged_content_type)) = body else { return None };
+                        // `render_to_string(body: x)` is `x`: Rails sends
+                        // a body as it is and leaves the response alone.
+                        if to_string && body_wins {
+                            return Some(body_expr);
+                        }
                         rest.retain(|(k, v)| {
                             let is_layout_false = matches!(
                                 &*k.node,
