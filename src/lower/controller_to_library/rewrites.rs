@@ -539,6 +539,11 @@ pub(super) fn rewrite_render_to_views(
                                 body = Some((expr, None))
                             }
                             "plain" => body = Some((v.clone(), Some("text/plain"))),
+                            // `render body:` sends its value as it is: no
+                            // escape and no layout, as `plain:`, under the
+                            // response's default type unless the call names
+                            // one (an explicit `content_type:` wins below).
+                            "body" => body = Some((v.clone(), Some("text/plain"))),
                             // Inline `render json: <expr>` — the body is
                             // the JSON encoding of the value. Encoding
                             // happens at runtime (JSON.generate for typed
