@@ -1504,7 +1504,12 @@ fn every_runtime_method_body_concretely_typed() {
     // marks its rich-text conditions through `Relation.marked_literal`,
     // the class-level form of `Relation#bind_literal`, whose `val` is
     // untyped as the instance method's is (+1 in active_record/relation.rb).
-    const CEILING: usize = 1165;
+    // MEASURED 1171 on `Hash#extract!` (1165): `ActiveSupport.hash_extract!`
+    // takes any receiver, as `index_with` does, since a value that is not a
+    // plain Hash is sent its own `extract!`; the receiver, the keys it reads
+    // and the values it deletes are untyped (+6 in active_support_ext.rb,
+    // all in the new method).
+    const CEILING: usize = 1171;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"
