@@ -68,3 +68,46 @@ end
     assert!(!emitted.contains("body:"), "body: is lowered to the positional body:\n{emitted}");
     assert_eq!(emitted.matches("content_type:").count(), 3, "one content type per render:\n{emitted}");
 }
+
+/// Rails picks `body:` before `plain:`, `html:` and a template, whatever
+/// the order the options are written in.
+#[test]
+fn render_body_wins_over_plain_and_a_template() {
+    let run = emit_and_run::real_blog()
+        .edit(
+            "config/routes.rb",
+            "  root \"articles#index\"\n",
+            "  root \"articles#index\"\n  get \"/gadgets/body_first\" => \"gadgets#body_first\"\n  get \"/gadgets/plain_first\" => \"gadgets#plain_first\"\n  get \"/gadgets/templated\" => \"gadgets#templated\"\n",
+        )
+        .write(
+            "app/controllers/gadgets_controller.rb",
+            r##"class GadgetsController < ApplicationController
+  def body_first
+    render body: "B", plain: "P"
+  end
+
+  def plain_first
+    render plain: "P", body: "B"
+  end
+
+  def templated
+    render template: "articles/index", body: "payload"
+  end
+end
+"##,
+        )
+        .run_ruby(
+            r##"
+def get(path)
+  Main.run_rack("REQUEST_METHOD" => "GET", "PATH_INFO" => path, "QUERY_STRING" => "", "HTTP_HOST" => "localhost", "rack.input" => StringIO.new(""))
+end
+[["/gadgets/body_first", "B"], ["/gadgets/plain_first", "B"], ["/gadgets/templated", "payload"]].each do |path, text|
+  status, headers, body = get(path)
+  raise "#{path}: #{status} #{headers.inspect} #{body.inspect}" unless status == 200 && headers["content-type"].to_s.start_with?("text/plain") && body.join == text
+end
+puts "render body precedence passed"
+"##,
+        );
+    run.assert_passes();
+    assert!(run.stdout.contains("render body precedence passed"));
+}

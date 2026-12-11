@@ -496,6 +496,7 @@ pub(super) fn rewrite_render_to_views(
                     // (expr, content_type-to-tag) — html carries None
                     // (text/html is the runtime default).
                     let mut body: Option<(Expr, Option<&str>)> = None;
+                    let mut body_option: Option<Expr> = None;
                     let mut rest: Vec<(Expr, Expr)> = Vec::new();
                     for (k, v) in entries {
                         let key = match &*k.node {
@@ -543,7 +544,9 @@ pub(super) fn rewrite_render_to_views(
                             // escape and no layout, as `plain:`, under the
                             // response's default type unless the call names
                             // one (an explicit `content_type:` wins below).
-                            "body" => body = Some((v.clone(), Some("text/plain"))),
+                            // Taken after the loop: Rails picks it before
+                            // `plain:`, `html:` and a template, in any order.
+                            "body" => body_option = Some(v.clone()),
                             // Inline `render json: <expr>` — the body is
                             // the JSON encoding of the value. Encoding
                             // happens at runtime (JSON.generate for typed
@@ -572,6 +575,11 @@ pub(super) fn rewrite_render_to_views(
                             "format" => {}
                             _ => rest.push((k.clone(), v.clone())),
                         }
+                    }
+                    if let Some(v) = body_option {
+                        body = Some((v, Some("text/plain")));
+                        name = None;
+                        dynamic_template = None;
                     }
                     if entries.iter().any(|(key, _)| matches!(&*key.node,
                         ExprNode::Lit { value: Literal::Sym { value } } if value.as_str() == "json"))
