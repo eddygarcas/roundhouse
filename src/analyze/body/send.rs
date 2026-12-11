@@ -4453,6 +4453,9 @@ pub(super) fn hash_method(
         // ActiveSupport's `compact_blank` — `reject(&:blank?)`, so the
         // same shape as the `compact` beside it.
         | "compact_blank" | "compact_blank!"
+        // ActiveSupport's `extract!(*keys)`: the named pairs it removed,
+        // a new Hash of the receiver's shape.
+        | "extract!"
         | "to_unsafe_h" | "permit!" => Ty::Hash {
             key: std::sync::Arc::new(key.clone()),
             value: std::sync::Arc::new(value.clone()),

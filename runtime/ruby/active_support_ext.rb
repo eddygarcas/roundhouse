@@ -948,6 +948,25 @@ module ActiveSupport
     out
   end
 
+  # AS `Hash#extract!(*keys)`: removes each named key the hash holds and
+  # answers those pairs as a new Hash, in the order the keys were passed.
+  # An absent key is skipped, and a repeated one is taken once (it is gone
+  # by the second time). `lower::symbolize_keys` routes the calls here,
+  # including those on a receiver with no static type, so any value
+  # other than a plain Hash (a Hash subclass, a class with its own
+  # `extract!`) is sent its own method, and nil raises NoMethodError.
+  # Not named `extract!`: Spinel then dispatched that fallback call on a
+  # poly receiver back to this module function, with the keys splatted
+  # into its two parameters, and the generated C did not compile.
+  def self.hash_extract!(hash, keys)
+    return hash.extract!(*keys) unless ::Hash === hash && hash.instance_of?(::Hash)
+    out = {}
+    keys.each do |key|
+      out[key] = hash.delete(key) if hash.key?(key)
+    end
+    out
+  end
+
   def self.deep_stringify_keys(hash)
     out = {}
     hash.each do |key, value|
