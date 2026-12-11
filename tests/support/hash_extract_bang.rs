@@ -64,7 +64,7 @@ pub fn assert_lowered(emitted: &str) {
         "ActiveSupport.hash_extract!(model.attributes, ",
         "ActiveSupport.hash_extract!(attrs, [\"title\", \"body\"])",
         "ActiveSupport.hash_extract!(h, [\"c\", \"zz\", \"a\", \"c\"])",
-        "ActiveSupport.hash_extract!(h, keys)",
+        "ActiveSupport.hash_extract!(h, [*keys])",
         "ActiveSupport.hash_extract!(h, [\"a\"])",
     ] {
         assert!(flat.contains(lowered), "{lowered}\n{emitted}");
