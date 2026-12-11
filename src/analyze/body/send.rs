@@ -4445,6 +4445,9 @@ pub(super) fn hash_method(
         // ActiveSupport's default-filling merges (`with_defaults` is an
         // alias of `reverse_merge`) and ActionController::Parameters'
         // `to_unsafe_h` (the unfiltered hash) also keep the shape.
+        // With keyword arguments `extract!` stays as written
+        // (`lower::symbolize_keys`), so it is not answered as a Hash.
+        "extract!" if args.iter().any(|a| matches!(&*a.node, ExprNode::KeywordSplat { .. } | ExprNode::Hash { kwargs: true, .. })) => unknown(),
         "except" | "except!" | "slice" | "slice!" | "without"
         | "select" | "filter" | "reject" | "compact" | "compact!"
         | "select!" | "filter!" | "reject!" | "keep_if" | "delete_if"

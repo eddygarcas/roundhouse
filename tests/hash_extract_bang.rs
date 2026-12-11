@@ -104,3 +104,18 @@ end
     let emitted = std::fs::read_to_string(run.emitted.join("app/models/splat_extract_probe.rb")).expect("emitted probe");
     assert!(!emitted.contains(".extract!("), "{emitted}");
 }
+
+/// `extract!(**opts)` passes no key when `opts` is empty and one Hash key
+/// otherwise, which an Array of the arguments cannot say once the splat
+/// is erased, so the call is left as written, and the analyzer does not
+/// answer it as a Hash.
+#[test]
+fn a_keyword_splat_keeps_its_call() {
+    let source = "class KeywordExtractProbe\n  def self.splatted(opts)\n    h = { \"a\" => 1 }\n    h.extract!(**opts)\n  end\nend\n";
+    let (tree, _) = emit_and_run::real_blog()
+        .write("app/models/keyword_extract_probe.rb", source)
+        .emit(BuildTarget::Spinel);
+    let emitted = std::fs::read_to_string(tree.join("app/models/keyword_extract_probe.rb")).expect("emitted probe");
+    assert!(!emitted.contains("hash_extract!"), "{emitted}");
+    assert!(emitted.contains(".extract!(**opts)"), "{emitted}");
+}

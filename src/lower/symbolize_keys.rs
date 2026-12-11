@@ -551,6 +551,7 @@ pub(crate) fn rewrite_node(expr: &mut Expr, untyped_guard: bool) {
         ExprNode::Send { recv: Some(r), method, args, block: None, .. }
             if method.as_str() == "extract!"
                 && !refused
+                && !args.iter().any(keyword_shaped)
                 && !rooted_in_params(r)
                 && !matches!(&*r.node, ExprNode::Var { name, .. } if name.as_str() == "json")
                 && (hash_ty_of(r.ty.as_ref()).is_some() || (untyped_guard && is_open(r.ty.as_ref()))) =>
@@ -591,6 +592,14 @@ fn extract_keys(args: &[Expr]) -> Expr {
     let mut list = Expr::new(span, ExprNode::Array { elements: args.to_vec(), style: Default::default() });
     list.ty = Some(Ty::Array { elem: std::sync::Arc::new(elem) });
     list
+}
+
+/// A keyword argument, or a `**h` that `lower::forwarding` made positional:
+/// `extract!(**opts)` passes no key for an empty `opts`, which an Array
+/// of the arguments cannot say, so such a call keeps its own form.
+fn keyword_shaped(arg: &Expr) -> bool {
+    matches!(&*arg.node, ExprNode::KeywordSplat { .. } | ExprNode::Hash { kwargs: true, .. })
+        || arg.decisions & crate::expr::ERASED_KEYWORD_SPLAT != 0
 }
 
 /// A receiver read from the request's params (`params`, `@params`,
