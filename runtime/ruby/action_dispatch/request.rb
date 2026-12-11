@@ -54,17 +54,21 @@ module ActionDispatch
     # does, inside a character if n says so. As `StringIO` does, a
     # bounded read answers binary (`.b`), since its bytes can end inside a
     # character, and an unbounded one keeps the body's encoding.
+    #
+    # A bounded read slices only the bytes it answers, from the body at
+    # the cursor: a gem draining a large body `read(4096)` at a time copies
+    # each chunk once, not the whole unread rest per chunk.
     def read(length = nil)
       total = @text.bytesize
-      rest = @text.byteslice(@pos, total - @pos).to_s
       if length.nil?
+        rest = @text.byteslice(@pos, total - @pos).to_s
         @pos = total
         return rest
       end
       raise ArgumentError, "negative length #{length} given" if length < 0
-      return rest.byteslice(0, 0).to_s.b if length == 0
-      return nil if rest.empty?
-      out = rest.byteslice(0, length).to_s.b
+      return @text.byteslice(0, 0).to_s.b if length == 0
+      return nil if @pos >= total
+      out = @text.byteslice(@pos, length).to_s.b
       @pos += out.bytesize
       out
     end
