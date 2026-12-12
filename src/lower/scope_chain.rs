@@ -5598,10 +5598,11 @@ fn rewrite_send(expr: &mut Expr, ctx: &Ctx, locals: &mut Locals) -> Option<Class
                         // association's FK preset — `Comment.new(attrs…,
                         // story_id: story.id)`. Checked ahead of the
                         // scope/chain/terminal seeding: a constructor
-                        // returns a record, not a relation. Only the
-                        // kwargs-hash arg shapes rewrite (none, or one
-                        // kwargs hash — the corpus forms; Rails merges
-                        // the FK over caller attrs, so it appends last).
+                        // returns a record, not a relation. No argument
+                        // or one attributes value rewrites (a kwargs hash
+                        // gains the key; any other value is merged with
+                        // it). Rails merges the FK over caller attrs, so
+                        // it appends last.
                         let held = owner_model
                             .as_ref()
                             .is_some_and(|m| ctx.assocs.has_many_held.contains(&(m.clone(), aname.clone())));
@@ -5700,7 +5701,9 @@ fn rewrite_send(expr: &mut Expr, ctx: &Ctx, locals: &mut Locals) -> Option<Class
                                     // fell into the `Blocked` case that
                                     // declines a bare parameter.
                                     ExprNode::Send { recv: Some(r), method: m, args: margs, block: None, .. }
-                                        if m.as_str() == "merge" && margs.len() == 1 =>
+                                        if m.as_str() == "merge"
+                                            && margs.len() == 1
+                                            && matches!(&*margs[0].node, ExprNode::Hash { kwargs: true, .. }) =>
                                     {
                                         match &*margs[0].node {
                                             ExprNode::Hash { entries, kwargs: true } => {
@@ -5726,7 +5729,38 @@ fn rewrite_send(expr: &mut Expr, ctx: &Ctx, locals: &mut Locals) -> Option<Class
                                             _ => None,
                                         }
                                     }
-                                    _ => None,
+                                    // Any other single value (a Hash in a
+                                    // local or parameter, a block's element,
+                                    // an `ActionController::Parameters`) is
+                                    // the caller's attributes:
+                                    // `<value>.merge(fk: …)`, the key last as
+                                    // Rails assigns it after them (#2685).
+                                    // An Array is Rails' create-many form
+                                    // and a splat is not one value; both
+                                    // keep their shape.
+                                    ExprNode::Array { .. }
+                                    | ExprNode::Splat { .. }
+                                    | ExprNode::KeywordSplat { .. } => None,
+                                    _ if matches!(
+                                        args[0].ty,
+                                        Some(crate::ty::Ty::Array { .. } | crate::ty::Ty::Tuple { .. })
+                                    ) =>
+                                    {
+                                        None
+                                    }
+                                    _ => Some(vec![syn(
+                                        span,
+                                        ExprNode::Send {
+                                            recv: Some(args[0].clone()),
+                                            method: Symbol::from("merge"),
+                                            args: vec![syn(
+                                                span,
+                                                ExprNode::Hash { entries: preset.clone(), kwargs: true },
+                                            )],
+                                            block: None,
+                                            parenthesized: true,
+                                        },
+                                    )]),
                                 }
                             } else {
                                 None
