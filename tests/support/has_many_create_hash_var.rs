@@ -4,11 +4,12 @@
 //! literal (#2685). Rails merges the owner's key over that value. The
 //! lowering rewrote only no argument, a keyword literal or
 //! `x.merge(k: v)`; any other argument left the call on the reader's
-//! Array (`undefined method 'create!' for an instance of Array`).
+//! Array (`undefined method 'create!' for an instance of Array`). A
+//! caller's `<belongs_to>: other` must not win over the owner's key.
 
 use super::emit_and_run;
 
-const METHODS: &str = "  has_many :comments, dependent: :destroy\n\n  def add_comment(attrs)\n    comments.create!(attrs)\n  end\n\n  def try_comment(attrs)\n    comments.create(attrs)\n  end\n\n  def build_comment(attrs)\n    comments.build(attrs)\n  end\n\n  def add_comments(list)\n    list.each { |attrs| comments.create!(attrs) }\n  end\n\n  def add_merged(attrs, extra)\n    comments.create!(attrs.merge(extra))\n  end\n";
+const METHODS: &str = "  has_many :comments, dependent: :destroy\n  has_many :notes, class_name: \"Comment\", foreign_key: :article_id\n\n  def add_comment(attrs)\n    comments.create!(attrs)\n  end\n\n  def try_comment(attrs)\n    comments.create(attrs)\n  end\n\n  def build_comment(attrs)\n    comments.build(attrs)\n  end\n\n  def add_comments(list)\n    list.each { |attrs| comments.create!(attrs) }\n  end\n\n  def add_merged(attrs, extra)\n    comments.create!(attrs.merge(extra))\n  end\n\n  def add_note(attrs)\n    notes.create!(attrs)\n  end\n";
 
 pub const SCRIPT: &str = r##"
 def check(label, got, want)
@@ -32,6 +33,11 @@ check("build with a Hash", [f.persisted?, f.article_id == a.id], [false, true])
 a.add_comments([{ commenter: "ed", body: "1" }, { commenter: "fi", body: "2" }])
 a.add_merged({ commenter: "gu" }, { body: "3" })
 check("each element, and a merge of two values", Comment.where(article_id: a.id).order(:id).pluck(:commenter), ["ann", "bo", "cy", "ed", "fi", "gu"])
+# `notes` declares its key, so it has no automatic inverse and presets
+# `article_id`. A caller's `article:` names the belongs_to over that key;
+# Rails sets the owner's key after the caller's attributes, so it loses.
+n = a.add_note({ commenter: "hu", body: "4", article: other })
+check("the owner's key wins over a caller's belongs_to object", n.article_id == a.id, true)
 check("nothing under the other article", Comment.where(article_id: other.id).count, 0)
 puts "has_many create hash var passed"
 "##;

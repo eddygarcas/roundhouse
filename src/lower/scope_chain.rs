@@ -1616,6 +1616,17 @@ impl AssocRegistry {
     fn belongs_to_fk(&self, model: &ClassId, assoc: &Symbol) -> Option<&Symbol> {
         self.belongs_to_fk.get(&(model.clone(), assoc.clone()))
     }
+    /// `model`'s `belongs_to` names whose foreign key is `fk`, sorted.
+    fn belongs_to_names_for_fk(&self, model: &ClassId, fk: &Symbol) -> Vec<Symbol> {
+        let mut names: Vec<Symbol> = self
+            .belongs_to_fk
+            .iter()
+            .filter(|((m, _), col)| m == model && *col == fk)
+            .map(|((_, name), _)| name.clone())
+            .collect();
+        names.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        names
+    }
     /// `(type column, resolved implementor classes)` of a polymorphic
     /// belongs_to; the set is empty only on a framework record ingest
     /// synthesizes after `resolve_polymorphic_targets` runs.
@@ -5764,19 +5775,49 @@ fn rewrite_send(expr: &mut Expr, ctx: &Ctx, locals: &mut Locals) -> Option<Class
                                     {
                                         None
                                     }
-                                    _ => Some(vec![syn(
-                                        span,
-                                        ExprNode::Send {
-                                            recv: Some(args[0].clone()),
-                                            method: Symbol::from("merge"),
-                                            args: vec![syn(
+                                    _ => {
+                                        // With the key (not the owner) as the
+                                        // preset, a caller's `<belongs_to>:
+                                        // other` would be assigned after the
+                                        // column and win. Rails sets the
+                                        // owner's key last, so it is dropped.
+                                        let mut attrs = args[0].clone();
+                                        let dropped = if inverse.is_none() {
+                                            ctx.assocs.belongs_to_names_for_fk(&target, &fk)
+                                        } else {
+                                            Vec::new()
+                                        };
+                                        if !dropped.is_empty() {
+                                            attrs = syn(
                                                 span,
-                                                ExprNode::Hash { entries: preset.clone(), kwargs: true },
-                                            )],
-                                            block: None,
-                                            parenthesized: true,
-                                        },
-                                    )]),
+                                                ExprNode::Send {
+                                                    recv: Some(attrs),
+                                                    method: Symbol::from("except"),
+                                                    args: dropped
+                                                        .into_iter()
+                                                        .map(|name| {
+                                                            syn(span, ExprNode::Lit { value: Literal::Sym { value: name } })
+                                                        })
+                                                        .collect(),
+                                                    block: None,
+                                                    parenthesized: true,
+                                                },
+                                            );
+                                        }
+                                        Some(vec![syn(
+                                            span,
+                                            ExprNode::Send {
+                                                recv: Some(attrs),
+                                                method: Symbol::from("merge"),
+                                                args: vec![syn(
+                                                    span,
+                                                    ExprNode::Hash { entries: preset.clone(), kwargs: true },
+                                                )],
+                                                block: None,
+                                                parenthesized: true,
+                                            },
+                                        )])
+                                    }
                                 }
                             } else {
                                 None
