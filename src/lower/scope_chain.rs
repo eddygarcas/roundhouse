@@ -3267,6 +3267,8 @@ pub struct Ctx<'a> {
     pub instance_self: Option<ClassId>,
     /// [`Registries::owner_objects`].
     pub owner_objects: bool,
+    /// [`Registries::controller_body`].
+    pub controller_body: bool,
     /// [`Registries::relation_params`].
     pub relation_params: Option<&'a crate::analyze::relation_params::RelationParams>,
 }
@@ -3339,6 +3341,7 @@ impl Ctx<'_> {
             class_self: self.class_self.clone(),
             instance_self: self.instance_self.clone(),
             owner_objects: self.owner_objects,
+            controller_body: self.controller_body,
             relation_params: self.relation_params,
             user_returns: self.user_returns,
         }
@@ -5729,21 +5732,34 @@ fn rewrite_send(expr: &mut Expr, ctx: &Ctx, locals: &mut Locals) -> Option<Class
                                             _ => None,
                                         }
                                     }
-                                    // Any other single value (a Hash in a
-                                    // local or parameter, a block's element,
-                                    // an `ActionController::Parameters`) is
-                                    // the caller's attributes:
-                                    // `<value>.merge(fk: …)`, the key last as
-                                    // Rails assigns it after them (#2685).
-                                    // An Array is Rails' create-many form
-                                    // and a splat is not one value; both
-                                    // keep their shape.
+                                    // Any other single value typed a Hash,
+                                    // or not typed at all (a parameter, a
+                                    // block's element), is the caller's
+                                    // attributes: `<value>.merge(fk: …)`,
+                                    // the key last as Rails assigns it after
+                                    // them (#2685). A value typed as anything
+                                    // else keeps its shape: an Array (Rails'
+                                    // create-many form), a params object, a
+                                    // union that may not be a Hash. A splat
+                                    // is not one value. A controller body is
+                                    // left to the controller lowering, which
+                                    // owns its association builds (see
+                                    // `Registries::controller_body`); a value
+                                    // build there that it declines stays
+                                    // unhandled (KNOWN GAP).
                                     ExprNode::Array { .. }
                                     | ExprNode::Splat { .. }
                                     | ExprNode::KeywordSplat { .. } => None,
-                                    _ if matches!(
+                                    _ if ctx.controller_body => None,
+                                    _ if !matches!(
                                         args[0].ty,
-                                        Some(crate::ty::Ty::Array { .. } | crate::ty::Ty::Tuple { .. })
+                                        None
+                                            | Some(
+                                                crate::ty::Ty::Hash { .. }
+                                                    | crate::ty::Ty::Record { .. }
+                                                    | crate::ty::Ty::Untyped
+                                                    | crate::ty::Ty::Var { .. }
+                                            )
                                     ) =>
                                     {
                                         None
@@ -6287,6 +6303,7 @@ fn rewrite_relation_taking_body(
         instance_self: None,
         user_returns: &empty_returns,
         owner_objects: false,
+        controller_body: false,
         relation_params: None,
     };
     let mut locals = Locals::default();
@@ -6377,6 +6394,7 @@ pub fn rewrite_call_site_seeded(
         instance_self: instance_self.cloned(),
         user_returns: regs.user_returns,
         owner_objects: regs.owner_objects,
+        controller_body: regs.controller_body,
         relation_params: regs.relation_params,
     };
     let mut locals = Locals::default();
@@ -6410,6 +6428,7 @@ pub fn rewrite_call_site(
         instance_self: instance_self.cloned(),
         user_returns: regs.user_returns,
         owner_objects: regs.owner_objects,
+        controller_body: regs.controller_body,
         relation_params: regs.relation_params,
     };
     let mut locals = Locals::default();
@@ -6431,6 +6450,12 @@ pub struct Registries<'a> {
     /// [`AssocRegistry::has_many_inverse`]. False keeps `room_id:
     /// room.id`, the only form a strict target's attrs bag can carry.
     pub owner_objects: bool,
+    /// The body is a controller's. Its association builds belong to the
+    /// controller lowering (`rewrite_assoc_through_parent_typed`), which
+    /// proves an attributes argument before it expands one and leaves the
+    /// call as written when it cannot; the value form of a has_many
+    /// constructor here does not second-guess it.
+    pub controller_body: bool,
     /// Parameters an app method reads as a relation: a has_many read handed to one is its relation.
     pub relation_params: Option<&'a crate::analyze::relation_params::RelationParams>,
 }
@@ -6663,6 +6688,7 @@ mod tests {
             user_returns: empty_returns(),
             unique_keys: empty_unique_keys(),
             owner_objects: false,
+            controller_body: false,
             relation_params: None,
         }
     }
@@ -6684,6 +6710,7 @@ mod tests {
             instance_self: None,
             user_returns: empty_returns(),
             owner_objects: false,
+            controller_body: false,
             relation_params: None,
         }
     }
@@ -7035,6 +7062,7 @@ mod tests {
             user_returns: empty_returns(),
             instance_self: None,
             owner_objects: false,
+            controller_body: false,
             relation_params: None,
         }
     }
