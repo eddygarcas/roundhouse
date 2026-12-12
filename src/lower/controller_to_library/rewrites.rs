@@ -609,6 +609,12 @@ pub(super) fn rewrite_render_to_views(
                         {
                             return None;
                         }
+                        // Rails sends the body as a String (`nil` is "",
+                        // 123 is "123"); only a String is sent as it is,
+                        // anything else keeps the call as written.
+                        if !string_render_body(&v) {
+                            return None;
+                        }
                         body = Some((v, Some("text/plain")));
                         name = None;
                         dynamic_template = None;
@@ -701,17 +707,12 @@ pub(super) fn rewrite_render_to_views(
                             {
                                 return None;
                             }
-                            // Rails evaluates `layout:` too, which the bare
-                            // body drops: only a plain read is dropped.
-                            if rest.iter().any(|(_, value)| !plain_render_value(value)) {
-                                return None;
-                            }
-                            // Rails answers the body as a String (`nil` is
-                            // "", 123 is "123"); only a String is answered
-                            // as it is, anything else keeps the call.
-                            if !matches!(body_expr.ty.as_ref(), Some(Ty::Str))
-                                && !matches!(&*body_expr.node,
-                                    ExprNode::Lit { value: Literal::Str { .. } } | ExprNode::StringInterp { .. })
+                            // Rails evaluates `layout:` and selects any
+                            // layout it names (`true` raises without one),
+                            // which the bare body drops: only `false` and
+                            // `nil` are dropped.
+                            if rest.iter().any(|(_, value)| !matches!(&*value.node,
+                                ExprNode::Lit { value: Literal::Bool { value: false } | Literal::Nil }))
                             {
                                 return None;
                             }
@@ -1159,6 +1160,13 @@ pub(super) fn subclass_template_hook_name(stem: &str) -> Symbol {
 /// A render option's value whose evaluation can be skipped: a literal, a
 /// variable, constant or `self` read, or a String, Array or Hash built
 /// from those. Anything else may do something when Ruby evaluates it.
+/// A `body:` value that is a String as written: typed `String`, a String
+/// literal, or an interpolation.
+fn string_render_body(e: &Expr) -> bool {
+    matches!(e.ty.as_ref(), Some(Ty::Str))
+        || matches!(&*e.node, ExprNode::Lit { value: Literal::Str { .. } } | ExprNode::StringInterp { .. })
+}
+
 fn plain_render_value(e: &Expr) -> bool {
     match &*e.node {
         ExprNode::Lit { .. } | ExprNode::Var { .. } | ExprNode::Ivar { .. } | ExprNode::Const { .. } | ExprNode::SelfRef => true,

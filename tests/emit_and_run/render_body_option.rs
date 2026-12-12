@@ -220,14 +220,17 @@ end
 /// `json:` and `plain:` are ordered (#2660), and `render_to_string(body:)`
 /// with a value that is not a String, which Rails turns into one (`nil`
 /// answers "", 123 answers "123"), or with a `layout:` that is not a plain
-/// read, which Rails still evaluates.
+/// read, which Rails still evaluates. `render body: 123` keeps its call for
+/// the same reason as `render_to_string(body: 123)`, and so does
+/// `render_to_string(body:, layout: true)`, which Rails answers by selecting
+/// a layout (an ArgumentError when there is none).
 #[test]
 fn render_body_keeps_shapes_it_cannot_answer_exactly() {
     let (tree, errors) = emit_and_run::real_blog()
         .edit(
             "config/routes.rb",
             "  root \"articles#index\"\n",
-            "  root \"articles#index\"\n  get \"/gadgets/json_then_plain\" => \"gadgets#json_then_plain\"\n  get \"/gadgets/plain_then_json\" => \"gadgets#plain_then_json\"\n  get \"/gadgets/nil_string\" => \"gadgets#nil_string\"\n  get \"/gadgets/integer_string\" => \"gadgets#integer_string\"\n  get \"/gadgets/layout_call\" => \"gadgets#layout_call\"\n",
+            "  root \"articles#index\"\n  get \"/gadgets/json_then_plain\" => \"gadgets#json_then_plain\"\n  get \"/gadgets/plain_then_json\" => \"gadgets#plain_then_json\"\n  get \"/gadgets/nil_string\" => \"gadgets#nil_string\"\n  get \"/gadgets/integer_string\" => \"gadgets#integer_string\"\n  get \"/gadgets/layout_call\" => \"gadgets#layout_call\"\n  get \"/gadgets/integer_body\" => \"gadgets#integer_body\"\n  get \"/gadgets/layout_true\" => \"gadgets#layout_true\"\n",
         )
         .write(
             "app/controllers/gadgets_controller.rb",
@@ -255,6 +258,15 @@ fn render_body_keeps_shapes_it_cannot_answer_exactly() {
     render plain: "got #{text} #{@seen}"
   end
 
+  def integer_body
+    render body: 123
+  end
+
+  def layout_true
+    text = render_to_string(body: "B", layout: true)
+    render plain: "got #{text}"
+  end
+
   private
 
   def pick_layout
@@ -274,6 +286,8 @@ end
         "render_to_string(body: nil)",
         "render_to_string(body: 123)",
         "render_to_string(body: \"B\", layout: self.pick_layout)",
+        "render(body: 123)",
+        "render_to_string(body: \"B\", layout: true)",
     ] {
         assert!(flat.contains(kept), "{kept} keeps its call:\n{emitted}");
     }
