@@ -8125,11 +8125,9 @@ fn qualify_lexical_consts(
     if let ExprNode::Const { path } = &mut *expr.node {
         if let [segment] = &path[..] {
             if consts.contains(segment) {
-                *path = owner
-                    .0
-                    .as_str()
-                    .split("::")
-                    .map(crate::ident::Symbol::from)
+                // Rooted (`::Owner::NAME`): the includer's own constant named like the owner doesn't answer (#2614).
+                *path = std::iter::once(crate::ident::Symbol::from(""))
+                    .chain(owner.0.as_str().split("::").map(crate::ident::Symbol::from))
                     .chain(std::iter::once(segment.clone()))
                     .collect();
             }

@@ -1473,6 +1473,32 @@ puts "model defaults passed"
         .assert_passes();
 }
 
+const DEFAULT_SHADOW: (&str, &str) = (
+    "default_shadow",
+    "module DefaultShadow\n  extend ActiveSupport::Concern\n\n  VALUE = \"concern\"\n\n  def value(arg = VALUE)\n    arg\n  end\n\n  def keyword_value(arg: VALUE)\n    arg\n  end\n\n  def body_value\n    VALUE\n  end\nend\n",
+);
+const SHADOW_OTHER: (&str, &str) = ("shadow_other", "class ShadowOther\n  VALUE = \"other\"\nend\n");
+const SHADOWING_INCLUDER: &str = "  DefaultShadow = ShadowOther\n\n  include ::DefaultShadow\n";
+
+/// The includer's own constant named like the concern (`DefaultShadow = ShadowOther`): the concern's default still
+/// reads the concern's `VALUE`, `"concern"` (#2614).
+#[test]
+fn a_spliced_methods_default_reads_the_concerns_constant_past_an_includer_constant_of_its_name() {
+    single_case(&[DEFAULT_SHADOW, SHADOW_OTHER], SHADOWING_INCLUDER, "value", "concern");
+}
+
+/// The same for a keyword's default (#2614).
+#[test]
+fn a_spliced_methods_keyword_default_reads_the_concerns_constant_past_an_includer_constant_of_its_name() {
+    single_case(&[DEFAULT_SHADOW, SHADOW_OTHER], SHADOWING_INCLUDER, "keyword_value", "concern");
+}
+
+/// The same for the method's body (#2614).
+#[test]
+fn a_spliced_methods_body_reads_the_concerns_constant_past_an_includer_constant_of_its_name() {
+    single_case(&[DEFAULT_SHADOW, SHADOW_OTHER], SHADOWING_INCLUDER, "body_value", "concern");
+}
+
 const DEFAULT_ALIAS_CONST: (&str, &str) = (
     "default_alias_const",
     "module DefaultAliasConst\n  extend ActiveSupport::Concern\n\n  VALUE = \"concern\"\n\n  def value(arg = VALUE)\n    arg\n  end\n\n  def keyword_value(arg: VALUE)\n    arg\n  end\n\n  included do\n    alias_method :label, :value\n    alias_method :keyword_label, :keyword_value\n  end\nend\n",
