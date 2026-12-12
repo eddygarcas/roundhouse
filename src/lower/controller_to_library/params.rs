@@ -370,7 +370,16 @@ impl ParamsSpec {
     }
 
     pub(crate) fn scalar_lookup(&self) -> bool {
-        (self.value_demand() || self.json_demand()) && !self.lookup_blocked && self.file_fields.is_empty() && self.file_array_fields.is_empty()
+        (self.value_demand() || self.json_demand()) && self.lookup_allowed()
+    }
+
+    /// [`Self::scalar_lookup`] on value lookups alone, JSON demand aside.
+    fn value_lookup(&self) -> bool {
+        self.value_demand() && self.lookup_allowed()
+    }
+
+    fn lookup_allowed(&self) -> bool {
+        !self.lookup_blocked && self.file_fields.is_empty() && self.file_array_fields.is_empty()
     }
 
     pub(crate) fn value_map(&self) -> bool {
@@ -687,7 +696,7 @@ pub(crate) fn lower_value_reads(app: &mut crate::app::App) {
             // what `scalar_lookup` answers here): there the call is no
             // demand the controller lowering must still read, and the
             // analyzer must not meet `as_json` on the params class.
-            action.body = rewrite_nested_lookups_with(&action.body, &helpers, &specs, false);
+            action.body = rewrite_nested_lookups_with(&action.body, &helpers, &helpers, &specs, false);
         }
     }
 }
@@ -1798,15 +1807,18 @@ where
 }
 
 /// [`json_helper_classes`] over the helpers `controller`'s call sites are
-/// rewritten with: its own, and the `<x>_params` helpers it inherits
-/// (an own helper of the same name wins).
+/// rewritten with: its own, and the `<x>_params` helpers it inherits and
+/// does not define itself. An override that returns no permit list is
+/// no params class here, whatever its parent's helper returns.
 fn json_helpers_of(
     controller: &Controller,
     all: &[Controller],
     actions: &[crate::dialect::Action],
     specs: &ParamsSpecs,
 ) -> BTreeMap<Symbol, ClassId> {
-    let inherited = super::inherited_params_helpers(controller, all);
+    let inherited: Vec<_> = super::inherited_params_helpers(controller, all).into_iter()
+        .filter(|a| !actions.iter().any(|own| own.name == a.name))
+        .collect();
     let mut out = json_helper_classes(&inherited, specs);
     out.extend(json_helper_classes(actions, specs));
     out
@@ -1824,17 +1836,26 @@ fn json_receiver_class(
     json_sources.class(recv, specs)
 }
 
-pub(super) fn rewrite_nested_lookups(body: &Expr, helpers: &[crate::dialect::Action], specs: &ParamsSpecs) -> Expr {
-    rewrite_nested_lookups_with(body, helpers, specs, true)
+/// `json_helpers` are the helpers an `as_json` / `to_json` receiver
+/// resolves through: `helpers` without an inherited helper the
+/// controller overrides (see [`json_helpers_of`]).
+pub(super) fn rewrite_nested_lookups(
+    body: &Expr,
+    helpers: &[crate::dialect::Action],
+    json_helpers: &[crate::dialect::Action],
+    specs: &ParamsSpecs,
+) -> Expr {
+    rewrite_nested_lookups_with(body, helpers, json_helpers, specs, true)
 }
 
 fn rewrite_nested_lookups_with(
     body: &Expr,
     helpers: &[crate::dialect::Action],
+    json_helpers: &[crate::dialect::Action],
     specs: &ParamsSpecs,
     json: bool,
 ) -> Expr {
-    let json_helpers = json_helper_classes(helpers, specs);
+    let json_helpers = json_helper_classes(json_helpers, specs);
     let helpers = helper_spec_map(helpers, specs).into_iter()
         .map(|(name, spec)| (name, spec.class_id.clone())).collect();
     let sources = super::params_sources::ParamsSources::new(body, helpers, specs);
@@ -1848,7 +1869,18 @@ fn rewrite_nested_lookups_with(
         // map is that Hash; a record keeps its own `as_json`.
         // `to_json` is the JSON of it, the core_ext `to_json` of a Hash.
         if matches!(method.as_str(), "as_json" | "to_json") && args.is_empty() {
-            let class = json_receiver_class(recv, &json_sources, specs)?;
+            let Some(class) = json_receiver_class(recv, &json_sources, specs) else {
+                // A receiver only the full helper set gives a class (an
+                // override that returns no permit list): `as_json` reads
+                // the value map when a value lookup already gives it one,
+                // as before JSON demand; `to_json` stays as written.
+                let class = sources.class(recv, specs)?;
+                if method.as_str() != "as_json" || !specs.by_class(&class)?.value_lookup() { return None; }
+                return Some(with_ty(Expr::new(expr.span, ExprNode::Send {
+                    recv: Some(recv.clone()), method: Symbol::from("to_h"),
+                    args: vec![], block: None, parenthesized: true,
+                }), params_hash_ty()));
+            };
             let value_map = specs.by_class(&class)?.scalar_lookup();
             if !json && !value_map { return None; }
             if method.as_str() == "as_json" && !value_map { return None; }

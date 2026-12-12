@@ -193,3 +193,58 @@ end
         .run_test("test/controllers/probe_children_controller_test.rb")
         .assert_passes();
 }
+
+/// A subclass override of the parent's `<x>_params` helper that returns
+/// no permit list is not the parent's params class: its `as_json` and
+/// `to_json` stay as written, though the parent's own `as_json` asks for
+/// the list's value map.
+const OVERRIDING_PARENT: &str = r#"class ProbeBaseController < ApplicationController
+  def parent_json
+    render json: probe_params.as_json
+  end
+
+  private
+
+  def probe_params
+    params.require(:probe).permit(:name, :kind)
+  end
+end
+"#;
+
+fn overriding_child(actions: &str) -> String {
+    format!("class ProbeChildrenController < ProbeBaseController\n{actions}\n  private\n\n  def probe_params\n    \"fixed\"\n  end\nend\n")
+}
+
+#[test]
+fn a_non_permit_override_keeps_its_to_json_on_ruby() {
+    let child = overriding_child("  def encoded\n    render plain: probe_params.to_json\n  end\n");
+    let test = r#"require "test_helper"
+
+class ProbeChildrenControllerTest < ActionDispatch::IntegrationTest
+  test "to_json of a non-permit override" do
+    post probe_children_encoded_url, params: { probe: { name: "a" } }
+    assert_equal "\"fixed\"", response.body
+  end
+end
+"#;
+    emit_and_run::real_blog()
+        .edit("config/routes.rb", "  root \"articles#index\"\n", "  root \"articles#index\"\n  post \"probe_children/encoded\", to: \"probe_children#encoded\"\n")
+        .write("app/controllers/probe_base_controller.rb", OVERRIDING_PARENT)
+        .write("app/controllers/probe_children_controller.rb", &child)
+        .write("test/controllers/probe_children_controller_test.rb", test)
+        .run_test("test/controllers/probe_children_controller_test.rb")
+        .assert_passes();
+}
+
+#[test]
+fn a_non_permit_override_keeps_its_as_json() {
+    let child = overriding_child("  def inherited\n    render json: probe_params.as_json\n  end\n");
+    let (emitted, _) = emit_and_run::real_blog()
+        .edit("config/routes.rb", "  root \"articles#index\"\n", "  root \"articles#index\"\n  post \"probe_children/inherited\", to: \"probe_children#inherited\"\n")
+        .write("app/controllers/probe_base_controller.rb", OVERRIDING_PARENT)
+        .write("app/controllers/probe_children_controller.rb", &child)
+        .emit(BuildTarget::Ruby);
+    let out = std::fs::read_to_string(emitted.join("app/controllers/probe_children_controller.rb")).expect("emitted controller");
+    assert!(out.contains("self.probe_params.as_json"), "{out}");
+    assert!(!out.contains("probe_params.to_h"), "{out}");
+}

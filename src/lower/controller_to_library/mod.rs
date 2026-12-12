@@ -3931,8 +3931,14 @@ fn lower_action_body(
     // polymorphic location form without runtime class dispatch.
     let with_response_location = rewrite_response_location_kwarg(&with_render, route_id_segments);
     let with_response_location = inertia::encode_inertia_values(&with_response_location);
+    // `as_json` / `to_json` resolve through the helpers this controller
+    // defines and the inherited ones it does not override: an override
+    // `params_privs` replaced with its parent's helper is not that class.
+    let json_privs: Vec<Action> = privs.iter()
+        .chain(params_privs.iter().filter(|a| !controller.actions().any(|own| own.name == a.name)))
+        .cloned().collect();
     let with_nested_params = self::params::rewrite_nested_lookups(
-        &with_response_location, params_privs, params_specs,
+        &with_response_location, params_privs, &json_privs, params_specs,
     );
     let with_params = rewrite_params(&with_nested_params);
     // After bare `params.expect(...)` / `params.require(:r).permit(...)`
