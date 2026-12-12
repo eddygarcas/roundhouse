@@ -214,3 +214,67 @@ end
     assert!(flat.contains("render_to_string(body: \"B\""), "render_to_string with a status keeps its call:\n{emitted}");
     assert!(flat.contains("body: \"B\", plain:"), "a body beside a computed plain: keeps its call:\n{emitted}");
 }
+
+/// Two shapes the lowering cannot answer exactly keep the call as written:
+/// `body:` beside `json:` and another mode, whose winner depends on how
+/// `json:` and `plain:` are ordered (#2660), and `render_to_string(body:)`
+/// with a value that is not a String, which Rails turns into one (`nil`
+/// answers "", 123 answers "123"), or with a `layout:` that is not a plain
+/// read, which Rails still evaluates.
+#[test]
+fn render_body_keeps_shapes_it_cannot_answer_exactly() {
+    let (tree, errors) = emit_and_run::real_blog()
+        .edit(
+            "config/routes.rb",
+            "  root \"articles#index\"\n",
+            "  root \"articles#index\"\n  get \"/gadgets/json_then_plain\" => \"gadgets#json_then_plain\"\n  get \"/gadgets/plain_then_json\" => \"gadgets#plain_then_json\"\n  get \"/gadgets/nil_string\" => \"gadgets#nil_string\"\n  get \"/gadgets/integer_string\" => \"gadgets#integer_string\"\n  get \"/gadgets/layout_call\" => \"gadgets#layout_call\"\n",
+        )
+        .write(
+            "app/controllers/gadgets_controller.rb",
+            r##"class GadgetsController < ApplicationController
+  def json_then_plain
+    render body: "B", json: { a: 1 }, plain: "P"
+  end
+
+  def plain_then_json
+    render body: "B", plain: "P", json: { a: 1 }
+  end
+
+  def nil_string
+    text = render_to_string(body: nil)
+    render plain: "got #{text}"
+  end
+
+  def integer_string
+    text = render_to_string(body: 123)
+    render plain: "got #{text}"
+  end
+
+  def layout_call
+    text = render_to_string(body: "B", layout: pick_layout)
+    render plain: "got #{text} #{@seen}"
+  end
+
+  private
+
+  def pick_layout
+    @seen = 201
+    false
+  end
+end
+"##,
+        )
+        .emit(roundhouse::project::BuildTarget::Ruby);
+    assert!(errors.is_empty(), "{errors:?}");
+    let emitted = std::fs::read_to_string(tree.join("app/controllers/gadgets_controller.rb")).expect("emitted controller");
+    let flat = emitted.split_whitespace().collect::<Vec<_>>().join(" ");
+    for kept in [
+        "body: \"B\", json: { a: 1 }, plain: \"P\"",
+        "body: \"B\", plain: \"P\", json: { a: 1 }",
+        "render_to_string(body: nil)",
+        "render_to_string(body: 123)",
+        "render_to_string(body: \"B\", layout: self.pick_layout)",
+    ] {
+        assert!(flat.contains(kept), "{kept} keeps its call:\n{emitted}");
+    }
+}

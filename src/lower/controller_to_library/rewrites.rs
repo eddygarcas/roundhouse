@@ -585,6 +585,17 @@ pub(super) fn rewrite_render_to_views(
                     if json_given && body_option.as_ref().is_some_and(|v| !plain_render_value(v)) {
                         return None;
                     }
+                    // Beside `json:` and another mode the winner turns on
+                    // how `json:` and that mode are ordered (#2660), which
+                    // this does not model: the call stays as written.
+                    if json_given
+                        && body_option.is_some()
+                        && entries.iter().any(|(key, _)| matches!(&*key.node,
+                            ExprNode::Lit { value: Literal::Sym { value } }
+                                if matches!(value.as_str(), "plain" | "html" | "template" | "action")))
+                    {
+                        return None;
+                    }
                     let body_option = body_option.filter(|_| !json_given);
                     let body_wins = body_option.is_some();
                     if let Some(v) = body_option {
@@ -687,6 +698,20 @@ pub(super) fn rewrite_render_to_views(
                             // option than `layout:` is answered here.
                             if rest.iter().any(|(key, _)| !matches!(&*key.node,
                                 ExprNode::Lit { value: Literal::Sym { value } } if value.as_str() == "layout"))
+                            {
+                                return None;
+                            }
+                            // Rails evaluates `layout:` too, which the bare
+                            // body drops: only a plain read is dropped.
+                            if rest.iter().any(|(_, value)| !plain_render_value(value)) {
+                                return None;
+                            }
+                            // Rails answers the body as a String (`nil` is
+                            // "", 123 is "123"); only a String is answered
+                            // as it is, anything else keeps the call.
+                            if !matches!(body_expr.ty.as_ref(), Some(Ty::Str))
+                                && !matches!(&*body_expr.node,
+                                    ExprNode::Lit { value: Literal::Str { .. } } | ExprNode::StringInterp { .. })
                             {
                                 return None;
                             }
