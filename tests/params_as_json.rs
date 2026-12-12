@@ -150,3 +150,46 @@ end
         .run_test("test/controllers/probes_controller_test.rb")
         .assert_passes();
 }
+
+/// A subclass that writes into the value of the `<x>_params` helper it
+/// inherits, while its parent's `as_json` asks for that list's value
+/// map: the write keeps the list a record, which has the writers.
+#[test]
+fn a_write_into_an_inherited_helpers_value_keeps_its_writers_on_ruby() {
+    let parent = r#"class ProbeBaseController < ApplicationController
+  def parent_json
+    render json: probe_params.as_json
+  end
+
+  private
+
+  def probe_params
+    params.require(:probe).permit(:name, :kind)
+  end
+end
+"#;
+    let child = r#"class ProbeChildrenController < ProbeBaseController
+  def write
+    attrs = probe_params
+    attrs[:name] = "changed"
+    render json: attrs.to_h
+  end
+end
+"#;
+    let test = r#"require "test_helper"
+
+class ProbeChildrenControllerTest < ActionDispatch::IntegrationTest
+  test "a child writes into an inherited helper's value" do
+    post probe_children_write_url, params: { probe: { name: "a", kind: "b" } }
+    assert_equal({ "name" => "changed", "kind" => "b" }, JSON.parse(response.body))
+  end
+end
+"#;
+    emit_and_run::real_blog()
+        .edit("config/routes.rb", "  root \"articles#index\"\n", "  root \"articles#index\"\n  post \"probe_children/write\", to: \"probe_children#write\"\n")
+        .write("app/controllers/probe_base_controller.rb", parent)
+        .write("app/controllers/probe_children_controller.rb", child)
+        .write("test/controllers/probe_children_controller_test.rb", test)
+        .run_test("test/controllers/probe_children_controller_test.rb")
+        .assert_passes();
+}

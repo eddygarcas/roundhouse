@@ -701,6 +701,23 @@ fn params_write(expr: &Expr) -> Option<(&Expr, &Expr, &Expr)> {
     }
 }
 
+/// The receiver `expr` writes into: an index or attribute assignment,
+/// or a mutating call (`merge!`, `delete`, a setter).
+fn mutated_receiver(expr: &Expr) -> Option<&Expr> {
+    if let Some((recv, _, _)) = params_write(expr) {
+        return Some(recv);
+    }
+    match &*expr.node {
+        ExprNode::Assign { target: LValue::Attr { recv, .. } | LValue::Index { recv, .. }, .. }
+        | ExprNode::OpAssign { target: LValue::Attr { recv, .. } | LValue::Index { recv, .. }, .. } => Some(recv),
+        ExprNode::Send { recv: Some(recv), method, .. }
+            if matches!(method.as_str(), "merge!" | "reverse_merge!" | "delete")
+                || (method.as_str().ends_with('=')
+                    && !matches!(method.as_str(), "==" | "===" | "!=" | "<=" | ">=")) => Some(recv),
+        _ => None,
+    }
+}
+
 fn literal_key(key: &Expr) -> Option<Symbol> {
     match &*key.node {
         ExprNode::Lit { value: Literal::Sym { value } } => Some(value.clone()),
@@ -792,6 +809,12 @@ fn scan_lookup_demand(controllers: &[Controller], specs: &mut ParamsSpecs) {
         let helpers: BTreeMap<Symbol, ClassId> = helper_spec_map(&actions, specs).into_iter()
             .map(|(name, spec)| (name, spec.class_id.clone())).collect();
         let json_helpers = json_helpers_of(controller, controllers, &actions, specs);
+        // The write lowering reads the `<x>_params` helpers the controller
+        // inherits as well as its own: a write into an inherited helper's
+        // value keeps that list a record, which has the writers.
+        let inherited = super::inherited_params_helpers(controller, controllers);
+        let write_helpers: BTreeMap<Symbol, ClassId> = helper_spec_map(inherited.iter().chain(&actions), specs)
+            .into_iter().map(|(name, spec)| (name, spec.class_id.clone())).collect();
         for action in actions {
             let sources = super::params_sources::ParamsSources::new(
                 &action.body, helpers.clone(), specs,
@@ -799,7 +822,16 @@ fn scan_lookup_demand(controllers: &[Controller], specs: &mut ParamsSpecs) {
             let json_sources = super::params_sources::ParamsSources::new(
                 &action.body, json_helpers.clone(), specs,
             );
+            let write_sources = super::params_sources::ParamsSources::new(
+                &action.body, write_helpers.clone(), specs,
+            );
             walk_all(&action.body, &mut |expr| {
+                if let Some(recv) = mutated_receiver(expr)
+                    && sources.class(recv, specs).is_none()
+                    && let Some(class) = write_sources.class(recv, specs)
+                {
+                    blocked.push(class);
+                }
                 if let Some((recv, key, value)) = params_write(expr) {
                     let class = sources.class(recv, specs);
                     if let (Some(class), Some(key), Some(ty)) = (class, literal_key(key), written_ty(value)) {
