@@ -958,10 +958,15 @@ module ActiveSupport
   # Not named `extract!`: Spinel then dispatched that fallback call on a
   # poly receiver back to this module function, with the keys splatted
   # into its two parameters, and the generated C did not compile.
-  # `instance_of?` alone, as `extract_options!` above asks it: a typed
-  # Bool, where `Hash === hash` on an untyped value is not.
+  # The class side is asked first (`case`/`when Hash`), so a BasicObject
+  # with its own `extract!` and no `instance_of?` still reaches it.
   def self.hash_extract!(hash, keys)
-    return hash.extract!(*keys) unless hash.instance_of?(Hash)
+    case hash
+    when Hash
+      return hash.extract!(*keys) unless hash.instance_of?(Hash)
+    else
+      return hash.extract!(*keys)
+    end
     out = {}
     keys.each do |key|
       out[key] = hash.delete(key) if hash.key?(key)

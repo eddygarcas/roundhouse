@@ -38,14 +38,44 @@ fn another_receivers_extract_answers_through_the_helper() {
     assert_eq!(run.stdout, "own k,j\n");
 }
 
+/// A BasicObject has no `instance_of?`; the helper asks the class side
+/// first, so one with its own `extract!` still answers it.
+#[test]
+fn a_basic_object_receiver_answers_its_own_extract() {
+    let run = emit_and_run::real_blog()
+        .write("app/models/extract_probe.rb", contract::SOURCE)
+        .write(
+            "app/models/bare_extract.rb",
+            "class BareExtract < BasicObject\n  def extract!(*keys)\n    \"bare \" + keys.join(\",\")\n  end\nend\n",
+        )
+        .run_ruby("puts ExtractProbe.untyped(BareExtract.new, [\"k\"])\n");
+    run.assert_passes();
+    assert_eq!(run.stdout, "bare k\n");
+}
+
+/// Only the Ruby family and Spinel ship `ActiveSupport.hash_extract!`, so
+/// a strict target reports the lowered call instead of writing a call to
+/// a helper it does not have.
+#[test]
+fn strict_targets_report_the_missing_extract_helper() {
+    let source = "class TypedExtractProbe\n  def self.pulled\n    h = { \"a\" => 1, \"b\" => 2 }\n    h.extract!(\"a\")\n  end\nend\n";
+    for target in [BuildTarget::Rust, BuildTarget::Typescript] {
+        let (_tree, errors) = emit_and_run::empty_app().write("app/models/typed_extract_probe.rb", source).emit(target);
+        assert!(
+            errors.iter().any(|e| e.contains("ActiveSupport.hash_extract! is only available on the ruby family and spinel")),
+            "{target:?}: {errors:?}"
+        );
+    }
+}
+
 /// Strong params' `extract!` and Jbuilder's are not Active Support's.
 #[test]
 fn params_and_jbuilder_extract_keep_their_calls() {
-    let (tree, _) = emit_and_run::real_blog()
+    let (tree, errors) = emit_and_run::real_blog()
         .edit(
             "app/controllers/articles_controller.rb",
             "  private\n",
-            "  def picked\n    picked = params.require(:article).extract!(:title)\n    render plain: picked.to_s\n  end\n\n  private\n",
+            "  def picked\n    @article = Article.first\n    picked = params.require(:article).extract!(:title)\n    render plain: picked.to_s\n  end\n\n  private\n",
         )
         .edit(
             "config/routes.rb",
@@ -54,11 +84,15 @@ fn params_and_jbuilder_extract_keep_their_calls() {
         )
         .write("app/views/articles/picked.json.jbuilder", "json.extract! @article, :id, :title\n")
         .emit(BuildTarget::Ruby);
-    let mut sources = String::new();
-    for dir in ["app/controllers", "app/views"] {
-        for entry in walk(&tree.join(dir)) {
-            sources.push_str(&std::fs::read_to_string(entry).unwrap_or_default());
-        }
+    assert!(errors.is_empty(), "{errors:?}");
+    let controller = std::fs::read_to_string(tree.join("app/controllers/articles_controller.rb")).expect("emitted controller");
+    assert!(controller.contains("def picked"), "{controller}");
+    let views: Vec<std::path::PathBuf> =
+        walk(&tree.join("app/views")).into_iter().filter(|p| p.to_string_lossy().contains("picked")).collect();
+    assert!(!views.is_empty(), "the picked Jbuilder view is emitted");
+    let mut sources = controller;
+    for view in views {
+        sources.push_str(&std::fs::read_to_string(view).expect("emitted view"));
     }
     assert!(!sources.contains("ActiveSupport.hash_extract!("), "{sources}");
 }

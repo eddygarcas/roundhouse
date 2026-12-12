@@ -1521,7 +1521,12 @@ fn every_runtime_method_body_concretely_typed() {
     // and the values it deletes are untyped (+6 in active_support_ext.rb,
     // all in the new method).
     // MEASURED 1177 on merging main 855f136448 (main's 1171, this branch's +6 above). The ceiling is the measure.
-    const CEILING: usize = 1177;
+    // MEASURED 1181 on a BasicObject receiver for `hash_extract!` (1177):
+    // the helper asks `case`/`when Hash` before `instance_of?`, so a
+    // receiver without `instance_of?` is sent its own `extract!`; the two
+    // untyped sends and their splatted keys add +4 in active_support_ext.rb.
+    // The ceiling is the measure.
+    const CEILING: usize = 1181;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"
