@@ -2790,7 +2790,7 @@ fn ancestor_view_modules(controller: &Controller, all: &[Controller]) -> Vec<Str
 
 /// Every method name a controller below this one defines (its own or a concern's): an inherited action
 /// calling one of these by name runs that subclass's definition on the subclass's routes.
-fn descendant_method_names(controller: &Controller, all: &[Controller]) -> crate::det::HashSet<Symbol> {
+pub(super) fn descendant_method_names(controller: &Controller, all: &[Controller]) -> crate::det::HashSet<Symbol> {
     all.iter()
         .filter(|c| ancestor_chain(c, all).iter().any(|p| p.name == controller.name))
         .flat_map(|c| c.actions().map(|a| a.name.clone()))
@@ -3934,8 +3934,11 @@ fn lower_action_body(
     // `as_json` / `to_json` resolve through the helpers this controller
     // defines and the inherited ones it does not override: an override
     // `params_privs` replaced with its parent's helper is not that class.
+    // Nor is a helper a subclass overrides: an inherited action runs this
+    // body with the subclass's helper.
     let json_privs: Vec<Action> = privs.iter()
         .chain(params_privs.iter().filter(|a| !controller.actions().any(|own| own.name == a.name)))
+        .filter(|a| !overridden_below.contains(&a.name))
         .cloned().collect();
     let with_nested_params = self::params::rewrite_nested_lookups(
         &with_response_location, params_privs, &json_privs, params_specs,

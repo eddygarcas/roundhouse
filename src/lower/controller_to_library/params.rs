@@ -1048,8 +1048,13 @@ fn scan_create_demand(controllers: &[Controller], specs: &mut ParamsSpecs) {
                 }
                 // `<params-source>.as_json`: Rails' `Parameters#as_json`;
                 // `to_json` encodes it.
+                // A receiver the JSON helper set leaves out keeps the
+                // `as_json` it had before JSON demand.
                 if matches!(method.as_str(), "as_json" | "to_json") && args.is_empty() {
-                    if let Some(class) = json_receiver_class(recv, &json_sources, specs_ro) {
+                    let class = json_receiver_class(recv, &json_sources, specs_ro).or_else(|| {
+                        (method.as_str() == "as_json").then(|| sources.class(recv, specs_ro)).flatten()
+                    });
+                    if let Some(class) = class {
                         as_json.push(class);
                     }
                     return;
@@ -1809,7 +1814,10 @@ where
 /// [`json_helper_classes`] over the helpers `controller`'s call sites are
 /// rewritten with: its own, and the `<x>_params` helpers it inherits and
 /// does not define itself. An override that returns no permit list is
-/// no params class here, whatever its parent's helper returns.
+/// no params class here, whatever its parent's helper returns, and a
+/// helper a subclass overrides is none either: the subclass's version
+/// answers the call in an inherited action, and its own body may build
+/// the record with its writers.
 fn json_helpers_of(
     controller: &Controller,
     all: &[Controller],
@@ -1821,6 +1829,8 @@ fn json_helpers_of(
         .collect();
     let mut out = json_helper_classes(&inherited, specs);
     out.extend(json_helper_classes(actions, specs));
+    let overridden = super::descendant_method_names(controller, all);
+    out.retain(|name, _| !overridden.contains(name));
     out
 }
 

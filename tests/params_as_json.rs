@@ -248,3 +248,83 @@ fn a_non_permit_override_keeps_its_as_json() {
     assert!(out.contains("self.probe_params.as_json"), "{out}");
     assert!(!out.contains("probe_params.to_h"), "{out}");
 }
+
+/// A parent action whose helper a subclass overrides: the subclass runs
+/// the inherited action with its own helper, so neither the action's
+/// `to_json` nor the parent's JSON demand reads the parent's list. A
+/// non-permit override answers its own JSON.
+#[test]
+fn an_inherited_action_keeps_to_json_for_an_overriding_helper_on_ruby() {
+    let parent = r#"class ProbeBaseController < ApplicationController
+  def encoded
+    render plain: probe_params.to_json
+  end
+
+  private
+
+  def probe_params
+    params.require(:probe).permit(:name, :kind)
+  end
+end
+"#;
+    let child = r#"class ProbeChildrenController < ProbeBaseController
+  private
+
+  def probe_params
+    "fixed"
+  end
+end
+"#;
+    let test = r#"require "test_helper"
+
+class ProbeChildrenControllerTest < ActionDispatch::IntegrationTest
+  test "an inherited action's to_json through a non-permit override" do
+    post probe_children_encoded_url, params: { probe: { name: "a" } }
+    assert_equal "\"fixed\"", response.body
+  end
+end
+"#;
+    emit_and_run::real_blog()
+        .edit("config/routes.rb", "  root \"articles#index\"\n", "  root \"articles#index\"\n  post \"probe_children/encoded\", to: \"probe_children#encoded\"\n")
+        .write("app/controllers/probe_base_controller.rb", parent)
+        .write("app/controllers/probe_children_controller.rb", child)
+        .write("test/controllers/probe_children_controller_test.rb", test)
+        .run_test("test/controllers/probe_children_controller_test.rb")
+        .assert_passes();
+}
+
+/// A subclass override written as a bare Hash is built as the parent's
+/// params record through its writers: the parent's `as_json` does not
+/// make that list a value map, which has none.
+#[test]
+fn a_bare_hash_override_keeps_its_writers_on_ruby() {
+    let child = r#"class ProbeChildrenController < ProbeBaseController
+  def hashed
+    render json: probe_params.to_h
+  end
+
+  private
+
+  def probe_params
+    { name: "fixed" }
+  end
+end
+"#;
+    let test = r#"require "test_helper"
+
+class ProbeChildrenControllerTest < ActionDispatch::IntegrationTest
+  test "a bare-Hash override" do
+    post probe_children_hashed_url, params: { probe: { name: "a" } }
+    assert_response :success
+    assert_equal "fixed", JSON.parse(response.body)["name"]
+  end
+end
+"#;
+    emit_and_run::real_blog()
+        .edit("config/routes.rb", "  root \"articles#index\"\n", "  root \"articles#index\"\n  post \"probe_children/hashed\", to: \"probe_children#hashed\"\n")
+        .write("app/controllers/probe_base_controller.rb", OVERRIDING_PARENT)
+        .write("app/controllers/probe_children_controller.rb", child)
+        .write("test/controllers/probe_children_controller_test.rb", test)
+        .run_test("test/controllers/probe_children_controller_test.rb")
+        .assert_passes();
+}
